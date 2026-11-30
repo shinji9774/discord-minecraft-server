@@ -1,0 +1,91 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: discord-minecraft-server bootstrap (ECR repositories and release role)
+
+Parameters:
+  GitHubRepository:
+    Type: String
+    Description: リリースを実行する GitHub リポジトリ（owner@owner_id/repo@repo_id 形式）
+    AllowedPattern: ^[A-Za-z0-9_.-]+@[0-9]+/[A-Za-z0-9_.-]+@[0-9]+$
+  GitHubOidcProviderArn:
+    Type: String
+    Description: ARN of the existing GitHub Actions OIDC provider
+  AppStackName:
+    Type: String
+    Default: discord-minecraft-server
+  LambdaRepositoryName:
+    Type: String
+    Default: lambda-container/discord-minecraft-server
+  MinecraftRepositoryName:
+    Type: String
+    Default: discord-minecraft-server/minecraft
+
+Resources:
+  LambdaRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref LambdaRepositoryName
+      ImageTagMutability: IMMUTABLE
+
+  MinecraftRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      RepositoryName: !Ref MinecraftRepositoryName
+      ImageTagMutability: IMMUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: |
+          {"rules":[{"rulePriority":1,"description":"Keep the latest 3 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":3},"action":{"type":"expire"}}]}
+
+  ReleaseRole:
+    Type: AWS::IAM::Role
+    Properties:
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/ReadOnlyAccess
+      # タグ v* の push で起動したワークフローだけが引き受けられる
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Action: sts:AssumeRoleWithWebIdentity
+            Principal:
+              Federated: !Ref GitHubOidcProviderArn
+            Condition:
+              StringEquals:
+                token.actions.githubusercontent.com:aud: sts.amazonaws.com
+              StringLike:
+                token.actions.githubusercontent.com:sub: !Sub repo:${GitHubRepository}:ref:refs/tags/v*
+      Policies:
+        - PolicyName: release
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: EcrLogin
+                Effect: Allow
+                Action: ecr:GetAuthorizationToken
+                Resource: "*"
+              - Sid: EcrPush
+                Effect: Allow
+                Action:
+                  - ecr:BatchCheckLayerAvailability
+                  - ecr:InitiateLayerUpload
+                  - ecr:UploadLayerPart
+                  - ecr:CompleteLayerUpload
+                  - ecr:PutImage
+                  - ecr:BatchGetImage
+                Resource:
+                  - !GetAtt LambdaRepository.Arn
+                  - !GetAtt MinecraftRepository.Arn
+              - Sid: CreateChangeSetForAppStack
+                Effect: Allow
+                Action:
+                  - cloudformation:CreateChangeSet
+                Resource:
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:stack/${AppStackName}/*
+                  - !Sub arn:${AWS::Partition}:cloudformation:${AWS::Region}:${AWS::AccountId}:changeSet/*/*
+
+Outputs:
+  LambdaRepositoryUri:
+    Value: !GetAtt LambdaRepository.RepositoryUri
+  MinecraftRepositoryUri:
+    Value: !GetAtt MinecraftRepository.RepositoryUri
+  ReleaseRoleArn:
+    Value: !GetAtt ReleaseRole.Arn

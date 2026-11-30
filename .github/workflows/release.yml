@@ -1,0 +1,107 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      # タグ形式の検査に公式 action は無い。change set 名も同じステップで作る
+      - name: Validate tag format
+        id: tag
+        run: |
+          if ! echo "${GITHUB_REF_NAME}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "Invalid tag: ${GITHUB_REF_NAME}"
+            exit 1
+          fi
+          echo "changeset_name=release-${GITHUB_REF_NAME//./-}" >> "${GITHUB_OUTPUT}"
+
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_RELEASE_ROLE_ARN }}
+          aws-region: ap-northeast-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Build and push Lambda image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: runtime
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ vars.LAMBDA_IMAGE_NAME }}:${{ github.ref_name }}
+          # Lambda は attestation 付きの OCI image index を受け付けないため、provenance と sbom を無効にする
+          provenance: false
+          sbom: false
+
+      - name: Build and push Minecraft image
+        uses: docker/build-push-action@v7
+        with:
+          context: minecraft
+          platforms: linux/arm64
+          push: true
+          tags: ${{ steps.login-ecr.outputs.registry }}/${{ vars.MINECRAFT_IMAGE_NAME }}:${{ github.ref_name }}
+          provenance: false
+          sbom: false
+
+      # change set は作るだけで実行しない。失敗した change set は原因確認のため残す
+      - name: Create change set
+        id: changeset
+        uses: aws-actions/aws-cloudformation-github-deploy@v2
+        with:
+          name: ${{ vars.APP_STACK_NAME }}
+          template: cfn/app.yaml
+          capabilities: CAPABILITY_IAM
+          parameter-overrides: ImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.LAMBDA_IMAGE_NAME }}:${{ github.ref_name }},MinecraftImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.MINECRAFT_IMAGE_NAME }}:${{ github.ref_name }},DiscordPublicKey=${{ secrets.DISCORD_PUBLIC_KEY }},CapacityProvider=${{ vars.CAPACITY_PROVIDER || 'FARGATE_SPOT' }}
+          no-execute-changeset: true
+          no-delete-failed-changeset: true
+          change-set-name: ${{ steps.tag.outputs.changeset_name }}
+
+      # public リポジトリのため、プロパティの値・PhysicalResourceId は summary に出さない
+      - name: Write change set summary
+        env:
+          CHANGESET_NAME: ${{ steps.changeset.outputs.change-set-name }}
+          CHANGES_SUMMARY: ${{ steps.changeset.outputs.changes-summary }}
+          STACK_NAME: ${{ vars.APP_STACK_NAME }}
+        run: |
+          {
+            echo "## CloudFormation change set"
+            echo
+            echo "- Stack: \`${STACK_NAME}\`"
+            echo "- Change set: \`${CHANGESET_NAME}\`"
+            echo "- Console: [Open the stack in the AWS console](https://${AWS_REGION}.console.aws.amazon.com/cloudformation/home?region=${AWS_REGION}#/stacks?filteringText=${STACK_NAME}) (see the \"Change sets\" tab)"
+            echo
+            printf '%s' "${CHANGES_SUMMARY}" | jq -r '
+              def changed_properties:
+                [(.Details // [])[].Target | (.Name // .Attribute)] | unique | if length == 0 then "-" else join(", ") end;
+              if (.changes | length) == 0 then
+                "No resource changes."
+              else
+                "| Action | Logical ID | Type | Replacement | Changed properties |",
+                "|---|---|---|---|---|",
+                (.changes[].ResourceChange
+                  | "| \(.Action) | \(.LogicalResourceId) | \(.ResourceType) | \(.Replacement // "-") | \(changed_properties) |"),
+                (if .truncated then "", "> Showing \(.changes | length) of \(.totalChanges) changes." else empty end)
+              end'
+          } | tee -a "${GITHUB_STEP_SUMMARY}"
