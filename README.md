@@ -149,3 +149,5 @@ GitHub の Variable `CAPACITY_PROVIDER` を `FARGATE`（オンデマンド）ま
 | `make lint` | CloudFormation テンプレートとワークフローの検査 |
 | `make minecraft-test` | Minecraft イメージの起動試験 |
 | `make help` | ターゲットの一覧 |
+
+cfn-lint の版は `uv.lock` で固定しています。更新は `uv lock --upgrade-package cfn-lint` で行います。

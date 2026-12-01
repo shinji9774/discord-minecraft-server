@@ -18,9 +18,8 @@ GO_IMAGE ?= $(DOCKERFILE_GO_IMAGE)
 # actionlint の版。上げるときはこの行を書き換える
 ACTIONLINT_VERSION ?= v1.7.12
 
-# cfn-lint は Python 製なので Docker の中で動かす
-CFN_LINT_IMAGE ?= python:3.13-slim
-CFN_LINT_SPEC ?= cfn-lint==1.*
+# cfn-lint は Python 製なので、uv のイメージの中で動かす。版は uv.lock で固定する
+UV_IMAGE ?= ghcr.io/astral-sh/uv:0.10.2-python3.13-trixie-slim
 
 # golang コンテナ内の作業ディレクトリとキャッシュ。キャッシュは名前付きボリュームで持ち回る
 CONTAINER_WORKDIR := /src
@@ -103,6 +102,5 @@ register: ## Discord に Bot のコマンドを登録する
 	docker run --rm -e DISCORD_BOT_TOKEN $(REGISTER_IMAGE)
 
 lint: $(GO_RUN_DEPS) ## Lint CloudFormation templates and GitHub workflows
-	docker run --rm -v "$(CURDIR)":/work -w /work $(CFN_LINT_IMAGE) \
-		sh -c 'pip install --quiet --root-user-action=ignore "$(CFN_LINT_SPEC)" && cfn-lint cfn/*.yaml'
+	docker run --rm -e UV_PROJECT_ENVIRONMENT=/tmp/venv -e UV_PYTHON_DOWNLOADS=never -v "$(CURDIR)":/work -w /work $(UV_IMAGE) uv run --locked cfn-lint cfn/*.yaml
 	$(GO_RUN) go run github.com/rhysd/actionlint/cmd/actionlint@$(ACTIONLINT_VERSION) .github/workflows/*.yml
