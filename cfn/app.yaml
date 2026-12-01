@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: discord-minecraft-server application (Lambda, ECS, VPC, S3, EventBridge, IAM)
+Description: discord-minecraft-server application (Lambda, ECS, Subnets, S3, EventBridge, IAM)
 
 Parameters:
   ImageUri:
@@ -21,6 +21,10 @@ Parameters:
     AllowedValues:
       - FARGATE_SPOT
       - FARGATE
+  NetworkStackName:
+    Type: String
+    Default: aws-network-base
+    Description: Stack name of the shared network (aws-network-base)
 
 Resources:
   # ---- Logs（保持 30 日） ----
@@ -56,57 +60,46 @@ Resources:
         RestrictPublicBuckets: true
 
   # ---- ネットワーク（NAT・固定 IP・ロードバランサは作らない） ----
-  Vpc:
-    Type: AWS::EC2::VPC
+  # VPC・IGW・ルートテーブルは共有ネットワーク（aws-network-base）のものを使い、サブネットと SG だけを持つ
+  SubnetCidrs:
+    Type: Custom::SubnetCidrAllocation
     Properties:
-      CidrBlock: 10.30.0.0/16
-      EnableDnsSupport: true
-      EnableDnsHostnames: true
-  InternetGateway:
-    Type: AWS::EC2::InternetGateway
-  GatewayAttachment:
-    Type: AWS::EC2::VPCGatewayAttachment
-    Properties:
-      VpcId: !Ref Vpc
-      InternetGatewayId: !Ref InternetGateway
+      ServiceToken:
+        Fn::ImportValue: !Sub "${NetworkStackName}-SubnetCidrAllocatorArn"
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
   SubnetA:
     Type: AWS::EC2::Subnet
     Properties:
-      VpcId: !Ref Vpc
-      CidrBlock: 10.30.0.0/24
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      CidrBlock: !GetAtt SubnetCidrs.CidrA
       AvailabilityZone: !Select [0, !GetAZs ""]
   SubnetB:
     Type: AWS::EC2::Subnet
     Properties:
-      VpcId: !Ref Vpc
-      CidrBlock: 10.30.1.0/24
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
+      CidrBlock: !GetAtt SubnetCidrs.CidrB
       AvailabilityZone: !Select [1, !GetAZs ""]
-  RouteTable:
-    Type: AWS::EC2::RouteTable
-    Properties:
-      VpcId: !Ref Vpc
-  DefaultRoute:
-    Type: AWS::EC2::Route
-    DependsOn: GatewayAttachment
-    Properties:
-      RouteTableId: !Ref RouteTable
-      DestinationCidrBlock: 0.0.0.0/0
-      GatewayId: !Ref InternetGateway
   SubnetARouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref SubnetA
-      RouteTableId: !Ref RouteTable
+      RouteTableId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-PublicRouteTableId"
   SubnetBRouteTableAssociation:
     Type: AWS::EC2::SubnetRouteTableAssociation
     Properties:
       SubnetId: !Ref SubnetB
-      RouteTableId: !Ref RouteTable
+      RouteTableId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-PublicRouteTableId"
   MinecraftSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: Minecraft game port only
-      VpcId: !Ref Vpc
+      VpcId:
+        Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 25565

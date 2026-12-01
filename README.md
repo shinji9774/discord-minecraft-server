@@ -21,6 +21,7 @@ Discord の `/mc` コマンドで、AWS Fargate 上の Minecraft Java Edition �
 - AWS アカウントに GitHub Actions の OIDC プロバイダが作成済みであること
 - このリポジトリを置いた GitHub リポジトリ
 - Docker（`make` の各ターゲットは Docker の中で Go を動かします）
+- 共有ネットワーク aws-network-base のスタックを配備済みであること。Minecraft サーバのタスクのサブネットとセキュリティグループは、そのスタックの VPC の中に作る。配備の手順と参加の仕組みは、aws-network-base リポジトリの README.md を参照。
 
 ## Discord アプリケーションの作成
 
