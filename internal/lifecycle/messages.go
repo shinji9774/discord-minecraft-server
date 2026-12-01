@@ -20,17 +20,17 @@ const (
 
 // R3
 func MsgAlreadyRunning(endpoint string) string {
-	return fmt.Sprintf("サーバは稼働中です。接続先: %s", endpoint)
+	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```", endpoint)
 }
 
 // R7（稼働中）
 func MsgStatusRunning(endpoint string, players Players) string {
-	return fmt.Sprintf("サーバは稼働中です。接続先: %s（接続中 %d/%d 人）", endpoint, players.Online, players.Max)
+	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```\n（接続中 %d/%d 人）", endpoint, players.Online, players.Max)
 }
 
 // R7（稼働中。人数を取得できなかった）
 func MsgStatusRunningUnknownPlayers(endpoint string) string {
-	return fmt.Sprintf("サーバは稼働中です。接続先: %s（接続中の人数は取得できませんでした）", endpoint)
+	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```\n（接続中の人数は取得できませんでした）", endpoint)
 }
 
 // チャンネルの全員に見える通知（設計書の N1〜N9）。
@@ -43,7 +43,7 @@ func NoticeStarting(userID string) string {
 
 // N2
 func NoticeReady(endpoint string) string {
-	return fmt.Sprintf("サーバに接続できるようになりました。接続先: %s", endpoint)
+	return fmt.Sprintf("サーバに接続できるようになりました。接続先:\n```\n%s\n```", endpoint)
 }
 
 // N3

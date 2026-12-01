@@ -69,8 +69,9 @@ func TestMessages_InterruptionMarker_AppearsOnlyInN8(t *testing.T) {
 func TestMessages_WithArguments_EmbedValues(t *testing.T) {
 	players := lifecycle.Players{Online: 2, Max: 20}
 	want := map[string]string{
-		"R3": "サーバは稼働中です。接続先: 203.0.113.10:25565",
-		"R7": "サーバは稼働中です。接続先: 203.0.113.10:25565（接続中 2/20 人）",
+		"R3": "サーバは稼働中です。接続先:\n```\n203.0.113.10:25565\n```",
+		"R7": "サーバは稼働中です。接続先:\n```\n203.0.113.10:25565\n```\n（接続中 2/20 人）",
+		"N2": "サーバに接続できるようになりました。接続先:\n```\n203.0.113.10:25565\n```",
 		"N1": "<@300> がサーバの起動を開始しました。",
 		"N5": "サーバの起動に失敗しました。理由: Essential container in task exited",
 		"N6": "サーバの起動に失敗しました。10 分以内に接続できるようになりませんでした。",
@@ -79,6 +80,7 @@ func TestMessages_WithArguments_EmbedValues(t *testing.T) {
 	got := map[string]string{
 		"R3": lifecycle.MsgAlreadyRunning(sampleEndpoint),
 		"R7": lifecycle.MsgStatusRunning(sampleEndpoint, players),
+		"N2": lifecycle.NoticeReady(sampleEndpoint),
 		"N1": lifecycle.NoticeStarting(sampleUserID),
 		"N5": lifecycle.NoticeLaunchFailed(sampleReason),
 		"N6": lifecycle.NoticeStartTimedOut(),
