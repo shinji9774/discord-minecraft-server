@@ -21,6 +21,8 @@ import (
 	"discord-minecraft-server/internal/fargate"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/s3state"
+	"discord-minecraft-server/internal/worldrecord"
+	"discord-minecraft-server/internal/worldstore"
 	"discord-minecraft-server/test/discordfake"
 	"discord-minecraft-server/test/ecsfake"
 )
@@ -307,5 +309,30 @@ func TestTaskStopped_StopEvent_NotifiesCauseAndClearsState(t *testing.T) {
 				t.Errorf("got  %+v\nwant %+v", got, want)
 			}
 		})
+	}
+}
+
+// 条件: 稼働中に最終退避まで済ませた無人停止（saved/idle の稼働記録）の停止イベントを taskstopped が受ける
+// 内容: 無人停止の通知に退避の一文を付けた 1 件だけを送り、状態を消して停止中に戻す
+func TestTaskStopped_IdleStopWithSavedWorld_NotifiesIdleAndBackupOnce(t *testing.T) {
+	resetFakes()
+	startUntilReady(t)
+	savedAt := time.Date(2026, time.December, 1, 12, 30, 0, 0, time.UTC)
+	record, err := json.Marshal(worldrecord.Record{TaskARN: ecsfake.TaskARN(1), Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByIdle, WorldSavedAt: &savedAt})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s3F.PutObject(stateBucket, worldstore.RunRecordKey, record)
+	noticesBefore := 2
+
+	invokeRIE(t, taskStoppedURL, stoppedEvent(t, "EssentialContainerExited", "Essential container in task exited"))
+
+	notices := channelNotices(t, noticesBefore+1)
+	got := stoppedFacts{LastNotice: notices[len(notices)-1], State: storedState(t)}
+	if want := (stoppedFacts{LastNotice: lifecycle.NoticeIdleStopped + "\nワールドを保存しました。"}); !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+	if len(notices) != noticesBefore+1 {
+		t.Errorf("got %d notices, want %d", len(notices), noticesBefore+1)
 	}
 }

@@ -19,6 +19,7 @@ import (
 	"discord-minecraft-server/internal/fargate"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/s3state"
+	"discord-minecraft-server/internal/worldstore"
 )
 
 const (
@@ -49,9 +50,11 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("load bot token: %w", err)
 	}
+	s3Client := s3.NewFromConfig(awsConfig, s3state.ConfigureClient)
 	deps := lifecycle.Deps{
-		Store:    s3state.New(s3.NewFromConfig(awsConfig, s3state.ConfigureClient), env[envStateBucketName]),
+		Store:    s3state.New(s3Client, env[envStateBucketName]),
 		Notifier: discordmsg.NewChannelNotifier(token, os.Getenv(discordapi.EnvBaseURL)),
+		Records:  worldstore.NewRunRecordStore(s3Client, env[envStateBucketName]),
 		Clock:    lifecycle.SystemClock{},
 		Logger:   logger,
 	}

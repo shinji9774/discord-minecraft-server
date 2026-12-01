@@ -5,6 +5,8 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"discord-minecraft-server/internal/worldrecord"
 )
 
 var (
@@ -66,6 +68,11 @@ type Notifier interface {
 	Notify(ctx context.Context, channelID string, text string) error
 }
 
+type RunRecords interface {
+	// Find は taskARN のタスクの稼働記録を返す。無ければ found=false。
+	Find(ctx context.Context, taskARN string) (rec worldrecord.Record, found bool, err error)
+}
+
 // Clock は時刻の取得と待機を抽象化する（テストで 10 分を待たないため）。
 type Clock interface {
 	Now() time.Time
@@ -79,6 +86,7 @@ type Deps struct {
 	Runner   TaskRunner
 	Probe    ServerProbe
 	Notifier Notifier
+	Records  RunRecords
 	Clock    Clock
 	Logger   *slog.Logger
 }

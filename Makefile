@@ -42,6 +42,7 @@ DOCKER_GO_RUN = docker run --rm \
 	-e GOMODCACHE=$(CONTAINER_CACHE_DIR)/mod \
 	-e GOCACHE=$(CONTAINER_CACHE_DIR)/build \
 	-e IT_IMAGE=$(IT_IMAGE) \
+	-e MINECRAFT_TEST_IMAGE=$(MINECRAFT_IMAGE) \
 	-e TESTCONTAINERS_HOST_OVERRIDE=$(TESTCONTAINERS_HOST) \
 	$(GO_IMAGE)
 
@@ -57,10 +58,11 @@ help: ## ターゲットの一覧
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "\033[36m%-30s\033[0m: %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 minecraft-image: ## Minecraft サーバのイメージを作る
-	docker build -t $(MINECRAFT_IMAGE) minecraft
+	docker build -f minecraft/Dockerfile -t $(MINECRAFT_IMAGE) .
 
-minecraft-test: ## Minecraft イメージの起動試験（起動を待ち、無人のまま停止する）
-	MINECRAFT_TEST_IMAGE=$(MINECRAFT_IMAGE) minecraft/smoke-test.sh
+# イメージは事前に minecraft-image で作っておく
+minecraft-test: $(GO_RUN_DEPS) ## Minecraft イメージの結合テスト（ワールドの退避と復元、無人の自動停止）
+	MINECRAFT_TEST_IMAGE=$(MINECRAFT_IMAGE) $(GO_RUN) go test -v -tags integration -count=1 -timeout 30m ./test/minecraftit/...
 
 vet: $(GO_RUN_DEPS) ## go vet を実行する
 	$(GO_RUN) go vet ./...

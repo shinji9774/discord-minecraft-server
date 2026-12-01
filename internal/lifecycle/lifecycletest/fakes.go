@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"discord-minecraft-server/internal/lifecycle"
+	"discord-minecraft-server/internal/worldrecord"
 )
 
 // Epoch はテストの時刻の起点である。
@@ -277,6 +278,44 @@ func (n *Notifier) Notify(_ context.Context, channelID string, text string) erro
 	return nil
 }
 
+// RunRecords は稼働記録を 1 件だけ持つ RunRecords である。
+type RunRecords struct {
+	mu   sync.Mutex
+	rec  *worldrecord.Record
+	fail error
+}
+
+func NewRunRecords() *RunRecords {
+	return &RunRecords{}
+}
+
+// Seed は稼働記録を直接置く（Arrange 用）。
+func (r *RunRecords) Seed(rec worldrecord.Record) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.rec = &rec
+}
+
+// Fail は以降の Find を err で失敗させる。
+func (r *RunRecords) Fail(err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.fail = err
+}
+
+// Find は、置いた記録の TaskARN が taskARN と同じときだけ found=true を返す。
+func (r *RunRecords) Find(_ context.Context, taskARN string) (worldrecord.Record, bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fail != nil {
+		return worldrecord.Record{}, false, r.fail
+	}
+	if r.rec == nil || r.rec.TaskARN != taskARN {
+		return worldrecord.Record{}, false, nil
+	}
+	return *r.rec, true, nil
+}
+
 // Clock は Sleep で時刻が進む Clock である（実時間は待たない）。
 type Clock struct {
 	mu  sync.Mutex
@@ -314,6 +353,7 @@ type Env struct {
 	Runner   *Runner
 	Probe    *Probe
 	Notifier *Notifier
+	Records  *RunRecords
 	Clock    *Clock
 }
 
@@ -324,6 +364,7 @@ func NewEnv() *Env {
 		Runner:   NewRunner(),
 		Probe:    NewProbe(),
 		Notifier: NewNotifier(),
+		Records:  NewRunRecords(),
 		Clock:    NewClock(Epoch),
 	}
 }
@@ -335,6 +376,7 @@ func (e *Env) Deps() lifecycle.Deps {
 		Runner:   e.Runner,
 		Probe:    e.Probe,
 		Notifier: e.Notifier,
+		Records:  e.Records,
 		Clock:    e.Clock,
 		Logger:   slog.New(slog.DiscardHandler),
 	}

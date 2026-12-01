@@ -129,6 +129,33 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - !Sub arn:${AWS::Partition}:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+  MinecraftTaskRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs-tasks.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: minecraft
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub ${StateBucket.Arn}/world/*
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt StateBucket.Arn
+                Condition:
+                  StringLike:
+                    s3:prefix: world/*
   MinecraftTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -142,6 +169,7 @@ Resources:
         OperatingSystemFamily: LINUX
         CpuArchitecture: ARM64
       ExecutionRoleArn: !GetAtt MinecraftExecutionRole.Arn
+      TaskRoleArn: !GetAtt MinecraftTaskRole.Arn
       ContainerDefinitions:
         - Name: minecraft
           Image: !Ref MinecraftImageUri
@@ -157,6 +185,8 @@ Resources:
               Value: 3G
             - Name: ONLINE_MODE
               Value: "TRUE"
+            - Name: WORLD_BUCKET_NAME
+              Value: !Ref StateBucket
           LogConfiguration:
             LogDriver: awslogs
             Options:
@@ -233,7 +263,9 @@ Resources:
                 Resource: "*"
               - Effect: Allow
                 Action: iam:PassRole
-                Resource: !GetAtt MinecraftExecutionRole.Arn
+                Resource:
+                  - !GetAtt MinecraftExecutionRole.Arn
+                  - !GetAtt MinecraftTaskRole.Arn
                 Condition:
                   StringEquals:
                     iam:PassedToService: ecs-tasks.amazonaws.com
@@ -265,6 +297,9 @@ Resources:
                   - s3:GetObject
                   - s3:DeleteObject
                 Resource: !Sub ${StateBucket.Arn}/server/state.json
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${StateBucket.Arn}/world/run-record.json
               - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt StateBucket.Arn

@@ -1,6 +1,22 @@
 package lifecycle
 
-import "fmt"
+import (
+	"fmt"
+	"time"
+
+	"discord-minecraft-server/internal/worldrecord"
+)
+
+const (
+	backupLineSaved            = "ワールドを保存しました。"
+	backupLineNotSavedAt       = "ワールドを保存できませんでした。保存されているワールドは %s（日本時間）時点のものです。"
+	backupLineNotSavedNoWorld  = "ワールドを保存できませんでした。保存されているワールドはありません。"
+	backupTimeLayout           = "2006-01-02 15:04"
+	japanStandardTimeName      = "JST"
+	japanStandardTimeOffsetSec = 9 * 60 * 60
+)
+
+var japanStandardTime = time.FixedZone(japanStandardTimeName, japanStandardTimeOffsetSec)
 
 // 実行者だけに見える応答（設計書の R1〜R8）。
 const (
@@ -75,4 +91,21 @@ const NoticeInterrupted = InterruptionMarker + ": 実行基盤の中断により
 // N9
 func NoticeUnexpectedStop(reason string) string {
 	return fmt.Sprintf("サーバが予期せず停止しました。理由: %s", reason)
+}
+
+// 無人による停止の通知
+const NoticeIdleStopped = "プレイヤーが10分間いなかったため、サーバを停止しました。"
+
+// 復元失敗による起動中止の通知
+const NoticeRestoreFailed = "ワールドを復元できなかったため、起動を中止しました。保存されているワールドは変更していません。"
+
+// backupLine は稼働記録から、停止通知に付ける退避の一文を作る。
+func backupLine(rec worldrecord.Record) string {
+	if rec.Outcome == worldrecord.OutcomeSaved {
+		return backupLineSaved
+	}
+	if rec.WorldSavedAt == nil {
+		return backupLineNotSavedNoWorld
+	}
+	return fmt.Sprintf(backupLineNotSavedAt, rec.WorldSavedAt.In(japanStandardTime).Format(backupTimeLayout))
 }
