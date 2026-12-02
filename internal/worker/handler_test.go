@@ -11,12 +11,16 @@ import (
 	"discord-minecraft-server/internal/command"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/lifecycle/lifecycletest"
+	"discord-minecraft-server/internal/whitelist"
+	"discord-minecraft-server/internal/whitelist/whitelisttest"
 	"discord-minecraft-server/internal/worker"
 )
 
 const (
 	channelID = "100"
 	userID    = "300"
+
+	steveUUID = "00000000-0000-0000-0000-0000000000a1"
 )
 
 // journal は、応答と監視が起きた順を記録する。
@@ -57,7 +61,7 @@ func (m recordingMonitor) WaitUntilReady(context.Context, lifecycle.Snapshot) er
 }
 
 func invocation(subcommand string) command.Invocation {
-	return command.Invocation{Subcommand: subcommand, ChannelID: channelID, UserID: userID}
+	return command.Invocation{Command: command.CommandName, Subcommand: subcommand, ChannelID: channelID, UserID: userID}
 }
 
 type handleFacts struct {
@@ -65,7 +69,7 @@ type handleFacts struct {
 	Err     error
 }
 
-func handle(useCases map[string]worker.UseCase, respondErr error, inv command.Invocation) handleFacts {
+func handle(useCases map[command.Route]worker.UseCase, respondErr error, inv command.Invocation) handleFacts {
 	j := &journal{}
 	handler := worker.NewHandler(useCases, recordingResponder{journal: j, err: respondErr}, recordingMonitor{journal: j}, slog.New(slog.DiscardHandler))
 	err := handler.Handle(context.Background(), inv)
@@ -96,7 +100,7 @@ func TestHandle_UseCaseOutcome_RespondsThenMonitors(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			useCases := map[string]worker.UseCase{command.SubcommandStart: tc.useCase}
+			useCases := map[command.Route]worker.UseCase{{Command: command.CommandName, Subcommand: command.SubcommandStart}: tc.useCase}
 
 			got := handle(useCases, tc.respondErr, invocation(tc.subcommand))
 
@@ -142,5 +146,41 @@ func TestNewUseCases_EachSubcommand_RunsMatchingUseCase(t *testing.T) {
 				t.Errorf("got %+v, want %+v", got, want)
 			}
 		})
+	}
+}
+
+// 条件: 本物の AddAccount を NewWhitelistUseCases で組み、/whitelist add で steve を追加する
+// 内容: 追加した旨と次の起動時に反映される旨を応答する
+func TestHandle_WhitelistAdd_RespondsAddedMessage(t *testing.T) {
+	profiles := whitelisttest.NewProfiles()
+	profiles.Add(whitelist.Profile{UUID: steveUUID, Name: "Steve"})
+	d := whitelist.Deps{Store: whitelisttest.NewStore(), Profiles: profiles, Status: lifecycletest.NewStore(), Logger: slog.New(slog.DiscardHandler)}
+	useCases := worker.NewWhitelistUseCases(whitelist.NewAddAccount(d), whitelist.NewRemoveAccount(d), whitelist.NewListAccounts(d))
+	inv := command.Invocation{
+		Command:    command.WhitelistCommandName,
+		Subcommand: command.SubcommandAdd,
+		Options:    map[string]string{command.OptionAccountName: "steve"},
+	}
+
+	got := handle(useCases, nil, inv)
+
+	want := handleFacts{Journal: []string{"respond: " + whitelist.MsgAccountAdded("Steve", whitelist.NoteOnNextStart)}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// 条件: /whitelist に登録の無いサブコマンド ban を実行する
+// 内容: R8 を応答する
+func TestHandle_UnknownRoute_RespondsFailed(t *testing.T) {
+	d := whitelist.Deps{Store: whitelisttest.NewStore(), Profiles: whitelisttest.NewProfiles(), Status: lifecycletest.NewStore(), Logger: slog.New(slog.DiscardHandler)}
+	useCases := worker.NewWhitelistUseCases(whitelist.NewAddAccount(d), whitelist.NewRemoveAccount(d), whitelist.NewListAccounts(d))
+	inv := command.Invocation{Command: command.WhitelistCommandName, Subcommand: "ban"}
+
+	got := handle(useCases, nil, inv)
+
+	want := handleFacts{Journal: []string{"respond: " + lifecycle.MsgFailed}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

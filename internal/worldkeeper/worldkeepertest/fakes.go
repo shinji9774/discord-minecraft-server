@@ -14,15 +14,17 @@ import (
 )
 
 const (
-	journalArchiveRestore      = "archive:restore"
-	journalArchiveSave         = "archive:save"
-	journalArchiveSaveCanceled = "archive:save:canceled"
-	journalRecordPrefix        = "record:"
-	journalProcessStart        = "process:start"
-	journalProcessTerminate    = "process:terminate"
-	journalConsoleSaveOff      = "console:save-off"
-	journalConsoleSaveAllFlush = "console:save-all-flush"
-	journalConsoleSaveOn       = "console:save-on"
+	journalArchiveRestore         = "archive:restore"
+	journalArchiveSave            = "archive:save"
+	journalArchiveSaveCanceled    = "archive:save:canceled"
+	journalRecordPrefix           = "record:"
+	journalProcessStart           = "process:start"
+	journalProcessTerminate       = "process:terminate"
+	journalConsoleSaveOff         = "console:save-off"
+	journalConsoleSaveAllFlush    = "console:save-all-flush"
+	journalConsoleSaveOn          = "console:save-on"
+	journalConsoleWhitelistReload = "console:whitelist-reload"
+	journalWhitelistFileWrite     = "whitelist-file:write"
 
 	journalConsoleSaveOnCanceled = "console:save-on:canceled"
 )
@@ -78,6 +80,10 @@ type Env struct {
 	Console  *Console
 	Clock    *Clock
 
+	Whitelist      *WhitelistSource
+	WhitelistFile  *WhitelistFile
+	WhitelistClock *Clock
+
 	journal *journal
 }
 
@@ -94,17 +100,24 @@ func NewEnv() *Env {
 		Console:  &Console{journal: j},
 		Clock:    clock,
 		journal:  j,
+
+		Whitelist:      &WhitelistSource{},
+		WhitelistFile:  &WhitelistFile{journal: j},
+		WhitelistClock: NewClock(epoch),
 	}
 }
 
 func (e *Env) Deps() worldkeeper.Deps {
 	return worldkeeper.Deps{
-		Archive:  e.Archive,
-		Recorder: e.Recorder,
-		Process:  e.Process,
-		Console:  e.Console,
-		Clock:    e.Clock,
-		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Archive:        e.Archive,
+		Recorder:       e.Recorder,
+		Process:        e.Process,
+		Console:        e.Console,
+		Clock:          e.Clock,
+		Whitelist:      e.Whitelist,
+		WhitelistFile:  e.WhitelistFile,
+		WhitelistClock: e.WhitelistClock,
+		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
 
@@ -333,8 +346,9 @@ func (p *Process) finish(code int) {
 type Console struct {
 	journal *journal
 
-	saveOffErrs      errSequence
-	saveAllFlushErrs errSequence
+	saveOffErrs         errSequence
+	saveAllFlushErrs    errSequence
+	whitelistReloadErrs errSequence
 }
 
 func (c *Console) FailSaveOff(errs ...error) {
@@ -343,6 +357,15 @@ func (c *Console) FailSaveOff(errs ...error) {
 
 func (c *Console) FailSaveAllFlush(errs ...error) {
 	c.saveAllFlushErrs.set(errs)
+}
+
+func (c *Console) FailWhitelistReload(errs ...error) {
+	c.whitelistReloadErrs.set(errs)
+}
+
+func (c *Console) WhitelistReload(ctx context.Context) error {
+	c.journal.add(journalConsoleWhitelistReload)
+	return c.whitelistReloadErrs.next()
 }
 
 func (c *Console) SaveOff(ctx context.Context) error {
@@ -362,6 +385,78 @@ func (c *Console) SaveOn(ctx context.Context) error {
 	}
 	c.journal.add(journalConsoleSaveOn)
 	return nil
+}
+
+// WhitelistSource は正本の fake。Publish するたびに ETag が "wl-<n>" に変わる。
+type WhitelistSource struct {
+	mu        sync.Mutex
+	version   int
+	data      string
+	fetchErrs errSequence
+}
+
+const (
+	unpublishedWhitelist = "[]"
+	whitelistETagFormat  = "wl-%d"
+)
+
+// Publish は新しい版を置き、その ETag を返す。
+func (s *WhitelistSource) Publish(data string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.version++
+	s.data = data
+	return s.etag()
+}
+
+func (s *WhitelistSource) FailFetch(errs ...error) {
+	s.fetchErrs.set(errs)
+}
+
+func (s *WhitelistSource) Fetch(ctx context.Context, ifNoneMatch string) (worldkeeper.WhitelistDocument, error) {
+	if err := s.fetchErrs.next(); err != nil {
+		return worldkeeper.WhitelistDocument{}, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.version == 0 {
+		return worldkeeper.WhitelistDocument{Data: []byte(unpublishedWhitelist)}, nil
+	}
+	if ifNoneMatch == s.etag() {
+		return worldkeeper.WhitelistDocument{NotModified: true}, nil
+	}
+	return worldkeeper.WhitelistDocument{Data: []byte(s.data), ETag: s.etag()}, nil
+}
+
+// etag は mu を持った状態で呼ぶ。未公開なら ""。
+func (s *WhitelistSource) etag() string {
+	if s.version == 0 {
+		return ""
+	}
+	return fmt.Sprintf(whitelistETagFormat, s.version)
+}
+
+// WhitelistFile は書かれた内容を覚える fake。
+type WhitelistFile struct {
+	journal *journal
+
+	mu       sync.Mutex
+	contents string
+}
+
+func (f *WhitelistFile) Write(data []byte) error {
+	f.journal.add(journalWhitelistFileWrite)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.contents = string(data)
+	return nil
+}
+
+// Contents は最後に書いた内容。
+func (f *WhitelistFile) Contents() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.contents
 }
 
 // Clock の Sleep は WakeTimes で許した回数まですぐ返り、それ以降は ctx が終わるまで待つ。

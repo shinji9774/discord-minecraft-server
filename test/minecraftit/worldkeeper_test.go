@@ -1,7 +1,7 @@
 //go:build integration
 
 // Package minecraftit は実際の Minecraft イメージ（worldkeeper 入り）を、ホストの fake の S3 とタスクメタデータにつないで動かす結合テスト。
-// 3 つのテストは同じ保管先を共有し、ソースの順（初回起動と停止、再起動と復元、無人の自動停止）に実行する。
+// 4 つのテストは同じ保管先を共有し、ソースの順（初回起動と停止、再起動と復元、無人の自動停止、ホワイトリストの反映）に実行する。
 package minecraftit_test
 
 import (
@@ -23,6 +23,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcexec "github.com/testcontainers/testcontainers-go/exec"
 
+	"discord-minecraft-server/internal/whiteliststore"
 	"discord-minecraft-server/internal/worldkeeper"
 	"discord-minecraft-server/internal/worldrecord"
 	"discord-minecraft-server/internal/worldstore"
@@ -62,6 +63,11 @@ const (
 
 	shortInitTimeoutSeconds = "30"
 
+	whitelistListCommand    = "whitelist list"
+	steveWhitelist          = `[{"uuid":"01234567-89ab-cdef-0123-456789abcdef","name":"Steve"}]`
+	steveAndAlexWhitelist   = `[{"uuid":"01234567-89ab-cdef-0123-456789abcdef","name":"Steve"},{"uuid":"fedcba98-7654-3210-fedc-ba9876543210","name":"Alex"}]`
+	whitelistReflectTimeout = 60 * time.Second
+
 	readyTimeout     = 10 * time.Minute
 	idleExitTimeout  = 10 * time.Minute
 	pollInterval     = 5 * time.Second
@@ -72,7 +78,7 @@ const (
 	cleanupTimeout   = 1 * time.Minute
 )
 
-// 3 つのテストで共有する保管先と、タスクの連番。
+// 4 つのテストで共有する保管先と、タスクの連番。
 var (
 	s3F          = s3fake.New()
 	taskSequence atomic.Int64
@@ -83,6 +89,11 @@ type restoreLog struct {
 	Msg   string `json:"msg"`
 	Found bool   `json:"found"`
 	Files int    `json:"files"`
+}
+
+type whitelistResult struct {
+	AtStartHasSteve bool
+	AfterAddHasAlex bool
 }
 
 type restoreResult struct {
@@ -139,6 +150,25 @@ func TestWorldkeeper_NoPlayersWithShortInitTimeout_StopsAsIdleAndSaves(t *testin
 		t.Errorf("exit code = %d, want 0", exitCode)
 	}
 	assertRecord(t, readRecord(t), worldrecord.Record{TaskARN: arn, Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByIdle})
+}
+
+// 条件: 保管先の whitelist.json に Steve を置いて起動し、稼働中に本文へ Alex を足す
+// 内容: 起動後の whitelist list に Steve が含まれ、足してから 60 秒以内に whitelist list に Alex が含まれる
+// 備考: 反映の待ち合わせを伴うため、Act は 1 行にならない
+func TestWorldkeeper_PublishedWhitelist_AppliesAtStartAndWhileRunning(t *testing.T) {
+	s3F.PutObject(worldBucket, whiteliststore.ObjectKey, []byte(steveWhitelist))
+	c := startServer(t, nextTaskARN(), nil)
+	waitUntilReady(t, c)
+	atStart := whitelistNames(t, c)
+
+	s3F.PutObject(worldBucket, whiteliststore.ObjectKey, []byte(steveAndAlexWhitelist))
+	afterAdd := waitForWhitelistNames(t, c, "Alex")
+
+	got := whitelistResult{AtStartHasSteve: strings.Contains(atStart, "Steve"), AfterAddHasAlex: strings.Contains(afterAdd, "Alex")}
+	want := whitelistResult{AtStartHasSteve: true, AfterAddHasAlex: true}
+	if got != want {
+		t.Errorf("whitelist result = %+v, want %+v\n%s", got, want, containerLogs(t, c))
+	}
 }
 
 func nextTaskARN() string {
@@ -231,6 +261,26 @@ func assertRunnerHasSkipFlag(t *testing.T, c testcontainers.Container) {
 	if !strings.Contains(commands, runnerWithFlag) {
 		t.Errorf("no process runs %q", runnerWithFlag)
 	}
+}
+
+// whitelistNames は rcon-cli の whitelist list の出力を返す。
+func whitelistNames(t *testing.T, c testcontainers.Container) string {
+	t.Helper()
+	return execIn(t, c, "rcon-cli", whitelistListCommand)
+}
+
+// waitForWhitelistNames は whitelist list の出力が name を含むまで whitelistReflectTimeout を上限に待ち、その出力を返す。
+func waitForWhitelistNames(t *testing.T, c testcontainers.Container, name string) string {
+	t.Helper()
+	deadline := time.Now().Add(whitelistReflectTimeout)
+	for time.Now().Before(deadline) {
+		if out := whitelistNames(t, c); strings.Contains(out, name) {
+			return out
+		}
+		time.Sleep(pollInterval)
+	}
+	t.Fatalf("whitelist did not include %s within %s\n%s", name, whitelistReflectTimeout, containerLogs(t, c))
+	return ""
 }
 
 func execOnce(c testcontainers.Container, cmd ...string) (int, string, error) {

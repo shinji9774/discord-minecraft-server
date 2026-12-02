@@ -13,6 +13,8 @@ const (
 	rconSaveAll      = "save-all"
 	rconSaveAllFlush = "flush"
 	rconSaveOn       = "save-on"
+	rconWhitelist    = "whitelist"
+	rconReload       = "reload"
 )
 
 // RconConsole は rcon-cli でサーバのコンソールコマンドを実行する。
@@ -36,6 +38,10 @@ func (c *RconConsole) SaveAllFlush(ctx context.Context) error {
 
 func (c *RconConsole) SaveOn(ctx context.Context) error {
 	return c.run(ctx, rconSaveOn)
+}
+
+func (c *RconConsole) WhitelistReload(ctx context.Context) error {
+	return c.run(ctx, rconWhitelist, rconReload)
 }
 
 // run は ConsoleTimeout 付きで rcon-cli を 1 回実行する。終了コードが 0 以外ならエラーを返す。

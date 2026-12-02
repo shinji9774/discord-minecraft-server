@@ -26,6 +26,7 @@ type Store struct {
 	state        *lifecycle.State
 	version      int
 	replaceFails []error
+	loadFails    []error
 }
 
 func NewStore() *Store {
@@ -47,6 +48,14 @@ func (s *Store) FailReplace(errs ...error) {
 	s.replaceFails = append(s.replaceFails, errs...)
 }
 
+// FailLoad は以降の Load を、渡した err で 1 回につき 1 つずつ順に失敗させる。
+// 使い切ったら通常の Load に戻る。
+func (s *Store) FailLoad(errs ...error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.loadFails = append(s.loadFails, errs...)
+}
+
 // State は保存中の状態を返す。無ければ nil（Assert 用）。
 func (s *Store) State() *lifecycle.State {
 	s.mu.Lock()
@@ -61,6 +70,11 @@ func (s *Store) State() *lifecycle.State {
 func (s *Store) Load(context.Context) (lifecycle.Snapshot, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if len(s.loadFails) > 0 {
+		err := s.loadFails[0]
+		s.loadFails = s.loadFails[1:]
+		return lifecycle.Snapshot{}, err
+	}
 	if s.state == nil {
 		return lifecycle.StoppedSnapshot(), nil
 	}

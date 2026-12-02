@@ -1,11 +1,10 @@
-// Package register は /mc を Discord のグローバルコマンドとして登録する。
+// Package register は /mc と /whitelist を Discord のグローバルコマンドとして登録する。
 package register
 
 import (
 	"context"
 	"fmt"
 
-	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/disgo/rest"
 
 	"discord-minecraft-server/internal/command"
@@ -19,8 +18,7 @@ func Run(ctx context.Context, applications rest.Applications) error {
 	if err != nil {
 		return fmt.Errorf("get bot application: %w", err)
 	}
-	commands := []discord.ApplicationCommandCreate{command.Definition()}
-	if _, err := applications.SetGlobalCommands(app.ID, commands, rest.WithCtx(ctx)); err != nil {
+	if _, err := applications.SetGlobalCommands(app.ID, command.Definitions(), rest.WithCtx(ctx)); err != nil {
 		return fmt.Errorf("set global commands: %w", err)
 	}
 	return nil

@@ -77,7 +77,7 @@ func (s *Store) Delete(ctx context.Context, prev lifecycle.Snapshot) error {
 		Key:     aws.String(StateKey),
 		IfMatch: aws.String(prev.ETag),
 	})
-	if isConflict(err) {
+	if IsConflict(err) {
 		return lifecycle.ErrStateConflict
 	}
 	if err != nil {
@@ -100,7 +100,7 @@ func (s *Store) put(ctx context.Context, next lifecycle.State, condition func(*s
 	}
 	condition(in)
 	out, err := s.client.PutObject(ctx, in)
-	if isConflict(err) {
+	if IsConflict(err) {
 		return lifecycle.Snapshot{}, lifecycle.ErrStateConflict
 	}
 	if err != nil {
@@ -109,8 +109,8 @@ func (s *Store) put(ctx context.Context, next lifecycle.State, condition func(*s
 	return lifecycle.Snapshot{State: next, ETag: aws.ToString(out.ETag)}, nil
 }
 
-// isConflict は、条件が満たされなかった（他者が先に書いた・消した）ことを表すエラーかを返す。
-func isConflict(err error) bool {
+// IsConflict は、条件が満たされなかった（他者が先に書いた・消した）ことを表すエラーかを返す。
+func IsConflict(err error) bool {
 	return hasCode(err, codePreconditionFailed) || hasCode(err, codeConditionalRequestConflict) || hasCode(err, codeNoSuchKey)
 }
 

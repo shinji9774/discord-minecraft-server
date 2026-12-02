@@ -58,6 +58,15 @@ Resources:
         BlockPublicPolicy: true
         IgnorePublicAcls: true
         RestrictPublicBuckets: true
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireNoncurrentWorldVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 7
+            ExpiredObjectDeleteMarker: true
 
   # ---- ネットワーク（NAT・固定 IP・ロードバランサは作らない） ----
   # VPC・IGW・ルートテーブルは共有ネットワーク（aws-network-base）のものを使い、サブネットと SG だけを持つ
@@ -151,11 +160,16 @@ Resources:
                   - s3:DeleteObject
                 Resource: !Sub ${StateBucket.Arn}/world/*
               - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${StateBucket.Arn}/whitelist/whitelist.json
+              - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt StateBucket.Arn
                 Condition:
                   StringLike:
-                    s3:prefix: world/*
+                    s3:prefix:
+                      - world/*
+                      - whitelist/whitelist.json
   MinecraftTaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
@@ -244,6 +258,11 @@ Resources:
                   - s3:PutObject
                   - s3:DeleteObject
                 Resource: !Sub ${StateBucket.Arn}/server/state.json
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub ${StateBucket.Arn}/whitelist/whitelist.json
               - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt StateBucket.Arn

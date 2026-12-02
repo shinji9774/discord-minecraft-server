@@ -23,13 +23,13 @@ type Monitor interface {
 }
 
 type Handler struct {
-	useCases  map[string]UseCase
+	useCases  map[command.Route]UseCase
 	responder Responder
 	monitor   Monitor
 	logger    *slog.Logger
 }
 
-func NewHandler(useCases map[string]UseCase, responder Responder, monitor Monitor, logger *slog.Logger) *Handler {
+func NewHandler(useCases map[command.Route]UseCase, responder Responder, monitor Monitor, logger *slog.Logger) *Handler {
 	return &Handler{useCases: useCases, responder: responder, monitor: monitor, logger: logger}
 }
 
@@ -37,7 +37,7 @@ func NewHandler(useCases map[string]UseCase, responder Responder, monitor Monito
 func (h *Handler) Handle(ctx context.Context, inv command.Invocation) error {
 	reply := h.execute(ctx, inv)
 	if err := h.responder.Respond(ctx, inv, reply.Text); err != nil {
-		h.logger.Error("failed to respond", "subcommand", inv.Subcommand, "error", err.Error())
+		h.logger.Error("failed to respond", "command", inv.Command, "subcommand", inv.Subcommand, "error", err.Error())
 	}
 	if reply.Monitor == nil {
 		return nil
@@ -49,14 +49,14 @@ func (h *Handler) Handle(ctx context.Context, inv command.Invocation) error {
 }
 
 func (h *Handler) execute(ctx context.Context, inv command.Invocation) lifecycle.Reply {
-	useCase, ok := h.useCases[inv.Subcommand]
+	useCase, ok := h.useCases[inv.Route()]
 	if !ok {
-		h.logger.Error("unknown subcommand", "subcommand", inv.Subcommand)
+		h.logger.Error("unknown route", "command", inv.Command, "subcommand", inv.Subcommand)
 		return lifecycle.Reply{Text: lifecycle.MsgFailed}
 	}
 	reply, err := useCase(ctx, inv)
 	if err != nil {
-		h.logger.Error("command failed", "subcommand", inv.Subcommand, "channelId", inv.ChannelID, "userId", inv.UserID, "error", err.Error())
+		h.logger.Error("command failed", "command", inv.Command, "subcommand", inv.Subcommand, "channelId", inv.ChannelID, "userId", inv.UserID, "error", err.Error())
 		return lifecycle.Reply{Text: lifecycle.MsgFailed}
 	}
 	return reply

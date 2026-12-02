@@ -9,12 +9,13 @@ import (
 
 // Keeper は 1 回の稼働（復元 → 起動 → 定期退避 → 終了処理 → 最終退避 → 記録）を進める。
 type Keeper struct {
-	deps    Deps
-	taskARN string
+	deps      Deps
+	taskARN   string
+	whitelist *WhitelistSync
 }
 
 func NewKeeper(d Deps, taskARN string) *Keeper {
-	return &Keeper{deps: d, taskARN: taskARN}
+	return &Keeper{deps: d, taskARN: taskARN, whitelist: NewWhitelistSync(d)}
 }
 
 type waitResult struct {
@@ -36,13 +37,19 @@ func (k *Keeper) Run(ctx context.Context, terminate <-chan struct{}, args []stri
 		k.logFailed(stepRecord, err)
 		return ExitFailure
 	}
+	k.whitelist.ApplyInitial(ctx)
 	if err := k.deps.Process.Start(append([]string{SkipDelayWhenEmptyFlag}, args...)); err != nil {
 		k.logFailed(stepStart, err)
 		return ExitFailure
 	}
 
 	saver := NewPeriodicSaver(k.deps, k.taskARN, savedAt)
-	stopSaver := k.runSaver(ctx, saver)
+	stopSaver := runInBackground(ctx, saver.Loop)
+	stopWhitelist := runInBackground(ctx, k.whitelist.Loop)
+	stopBackground := func() {
+		stopWhitelist()
+		stopSaver()
+	}
 	waited := k.waitAsync()
 
 	terminated := false
@@ -50,13 +57,13 @@ func (k *Keeper) Run(ctx context.Context, terminate <-chan struct{}, args []stri
 	select {
 	case <-terminate:
 		terminated = true
-		stopSaver()
+		stopBackground()
 		if err := k.deps.Process.Terminate(); err != nil {
 			k.logFailed(stepTerminate, err)
 		}
 		result = <-waited
 	case result = <-waited:
-		stopSaver()
+		stopBackground()
 		terminated = terminateReceived(terminate)
 	}
 
@@ -113,13 +120,13 @@ func (k *Keeper) restoreFailedExitCode(ctx context.Context, terminate <-chan str
 	return ExitFailure
 }
 
-// runSaver は定期退避を別ゴルーチンで動かし、止めて終了を待つ関数を返す。
-func (k *Keeper) runSaver(ctx context.Context, saver *PeriodicSaver) (stop func()) {
+// runInBackground は loop を別ゴルーチンで動かし、止めて終了を待つ関数を返す。
+func runInBackground(ctx context.Context, loop func(context.Context)) (stop func()) {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		saver.Loop(ctx)
+		loop(ctx)
 	}()
 	return func() {
 		cancel()

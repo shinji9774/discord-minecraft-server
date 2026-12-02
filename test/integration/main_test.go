@@ -21,11 +21,13 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	"github.com/testcontainers/testcontainers-go/wait"
 
+	"discord-minecraft-server/internal/mojang"
 	"discord-minecraft-server/test/discordfake"
 	"discord-minecraft-server/test/ec2fake"
 	"discord-minecraft-server/test/ecsfake"
 	"discord-minecraft-server/test/lambdafake"
 	"discord-minecraft-server/test/mcfake"
+	"discord-minecraft-server/test/mojangfake"
 	"discord-minecraft-server/test/s3fake"
 	"discord-minecraft-server/test/ssmfake"
 )
@@ -67,6 +69,7 @@ var (
 	ecsF      *ecsfake.Server
 	ec2F      *ec2fake.Server
 	minecraft *mcfake.Server
+	mojangF   *mojangfake.Server
 
 	ingressPrivateKey ed25519.PrivateKey
 	ingressURL        string
@@ -92,6 +95,7 @@ func run(m *testing.M) int {
 func setUp(ctx context.Context) error {
 	discord, lambdaF, ssm = discordfake.New(), lambdafake.New(), ssmfake.New()
 	s3F, ecsF, ec2F = s3fake.New(), ecsfake.New(), ec2fake.New()
+	mojangF = mojangfake.New()
 	ssm.SetParameter(botTokenParameterName, botTokenValue)
 	ec2F.SetPublicIP(hostGatewayAlias)
 	var err error
@@ -99,7 +103,7 @@ func setUp(ctx context.Context) error {
 		return fmt.Errorf("listen minecraft fake: %w", err)
 	}
 	urls := map[string]string{}
-	for name, fake := range map[string]http.Handler{"discord": discord, "lambda": lambdaF, "ssm": ssm, "s3": s3F, "ecs": ecsF, "ec2": ec2F} {
+	for name, fake := range map[string]http.Handler{"discord": discord, "lambda": lambdaF, "ssm": ssm, "s3": s3F, "mojang": mojangF, "ecs": ecsF, "ec2": ec2F} {
 		if urls[name], err = serveFake(fake); err != nil {
 			return fmt.Errorf("serve %s fake: %w", name, err)
 		}
@@ -119,6 +123,7 @@ func setUp(ctx context.Context) error {
 		"CAPACITY_PROVIDER":             capacityProvider,
 		"AWS_ENDPOINT_URL_ECS":          urls["ecs"],
 		"AWS_ENDPOINT_URL_EC2":          urls["ec2"],
+		mojang.EnvBaseURL:               urls["mojang"],
 	})
 	if workerURL, err = startLambda(ctx, "/worker", workerEnv); err != nil {
 		return err

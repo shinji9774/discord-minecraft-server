@@ -30,6 +30,7 @@ type ServerConsole interface {
 	SaveOff(ctx context.Context) error
 	SaveAllFlush(ctx context.Context) error
 	SaveOn(ctx context.Context) error
+	WhitelistReload(ctx context.Context) error // rcon-cli whitelist reload
 }
 
 type Clock interface {
@@ -37,11 +38,33 @@ type Clock interface {
 	Sleep(ctx context.Context, d time.Duration) error
 }
 
+// WhitelistDocument は正本の 1 回の読み取り結果。
+type WhitelistDocument struct {
+	Data        []byte // whitelist.json の内容。NotModified のときは nil
+	ETag        string // 正本が無いときは ""
+	NotModified bool   // ifNoneMatch と同じ版だった
+}
+
+// WhitelistSource は正本を読む。
+type WhitelistSource interface {
+	// Fetch は ifNoneMatch が空でなく、同じ版なら NotModified を返す。
+	Fetch(ctx context.Context, ifNoneMatch string) (WhitelistDocument, error)
+}
+
+// WhitelistFile はサーバが読む whitelist.json を置き換える。
+type WhitelistFile interface {
+	// Write は内容を丸ごと置き換える。サーバが書きかけのファイルを読まないよう、一時ファイルからの rename で行う。
+	Write(data []byte) error
+}
+
 type Deps struct {
-	Archive  WorldArchive
-	Recorder RunRecorder
-	Process  ServerProcess
-	Console  ServerConsole
-	Clock    Clock
-	Logger   *slog.Logger
+	Archive        WorldArchive
+	Recorder       RunRecorder
+	Process        ServerProcess
+	Console        ServerConsole
+	Clock          Clock
+	Whitelist      WhitelistSource
+	WhitelistFile  WhitelistFile
+	WhitelistClock Clock // 定期退避の時計とは別に進められるようにする。本番は Clock と同じものを渡す
+	Logger         *slog.Logger
 }

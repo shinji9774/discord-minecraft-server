@@ -16,8 +16,8 @@ import (
 const botToken = "bot-token-secret"
 
 // 条件: Bot トークンで登録を実行する
-// 内容: Bot のアプリケーションに /mc をグローバルコマンドとして登録する
-func TestRun_BotToken_RegistersMcCommand(t *testing.T) {
+// 内容: Bot のアプリケーションに /mc と /whitelist をグローバルコマンドとして登録する
+func TestRun_BotToken_RegistersMcAndWhitelistCommands(t *testing.T) {
 	fake := discordfake.New()
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
@@ -31,7 +31,7 @@ func TestRun_BotToken_RegistersMcCommand(t *testing.T) {
 	want := []discordfake.Registration{{
 		ApplicationID: discordfake.FakeApplicationID,
 		Authorization: "Bot " + botToken,
-		CommandNames:  []string{"mc"},
+		CommandNames:  []string{"mc", "whitelist"},
 	}}
 	if got := fake.Registrations(); !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)

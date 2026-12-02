@@ -17,6 +17,7 @@ import (
 
 	"discord-minecraft-server/internal/envconfig"
 	"discord-minecraft-server/internal/s3state"
+	"discord-minecraft-server/internal/whiteliststore"
 	"discord-minecraft-server/internal/worldkeeper"
 	"discord-minecraft-server/internal/worldstore"
 )
@@ -65,6 +66,10 @@ func newKeeper(logger *slog.Logger) (*worldkeeper.Keeper, error) {
 		Console:  worldkeeper.NewRconConsole(worldkeeper.RconCommand),
 		Clock:    clock,
 		Logger:   logger,
+
+		Whitelist:      whiteliststore.NewSource(client, bucket),
+		WhitelistFile:  worldkeeper.NewOSWhitelistFile(worldkeeper.WhitelistPath),
+		WhitelistClock: clock,
 	}
 	return worldkeeper.NewKeeper(deps, taskARN), nil
 }

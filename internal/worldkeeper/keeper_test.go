@@ -76,7 +76,7 @@ func TestKeeperRun_SigtermWhileRunning_SavesAndRecordsTerminated(t *testing.T) {
 	assertKeeperFacts(t, observeKeeper(env, exitCode), keeperFacts{
 		ExitCode:    0,
 		StartedArgs: []string{skipDelayFlag},
-		Journal:     []string{"archive:restore", "record:running", "process:start", "process:terminate", "archive:save", "record:saved"},
+		Journal:     []string{"archive:restore", "record:running", "whitelist-file:write", "process:start", "process:terminate", "archive:save", "record:saved"},
 		LastRecord: worldrecord.Record{
 			TaskARN: taskARN, Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByTerminated, WorldSavedAt: &savedAt,
 		},
@@ -98,7 +98,7 @@ func TestKeeperRun_ServerExitsZeroWithoutSigterm_RecordsIdle(t *testing.T) {
 	assertKeeperFacts(t, observeKeeper(env, exitCode), keeperFacts{
 		ExitCode:    0,
 		StartedArgs: []string{skipDelayFlag},
-		Journal:     []string{"archive:restore", "record:running", "process:start", "archive:save", "record:saved"},
+		Journal:     []string{"archive:restore", "record:running", "whitelist-file:write", "process:start", "archive:save", "record:saved"},
 		LastRecord: worldrecord.Record{
 			TaskARN: taskARN, Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByIdle, WorldSavedAt: &savedAt,
 		},
@@ -119,7 +119,7 @@ func TestKeeperRun_ServerExitsNonZero_SkipsFinalSaveAndRecordsCrashed(t *testing
 	assertKeeperFacts(t, observeKeeper(env, exitCode), keeperFacts{
 		ExitCode:    1,
 		StartedArgs: []string{skipDelayFlag},
-		Journal:     []string{"archive:restore", "record:running", "process:start", "record:not_saved"},
+		Journal:     []string{"archive:restore", "record:running", "whitelist-file:write", "process:start", "record:not_saved"},
 		LastRecord: worldrecord.Record{
 			TaskARN: taskARN, Outcome: worldrecord.OutcomeNotSaved, EndedBy: worldrecord.EndedByCrashed, WorldSavedAt: &seed.SavedAt,
 		},
@@ -142,7 +142,7 @@ func TestKeeperRun_SigtermButServerExitsNonZero_SkipsFinalSave(t *testing.T) {
 	assertKeeperFacts(t, observeKeeper(env, exitCode), keeperFacts{
 		ExitCode:    exitCodeKilled,
 		StartedArgs: []string{skipDelayFlag},
-		Journal:     []string{"archive:restore", "record:running", "process:start", "process:terminate", "record:not_saved"},
+		Journal:     []string{"archive:restore", "record:running", "whitelist-file:write", "process:start", "process:terminate", "record:not_saved"},
 		LastRecord: worldrecord.Record{
 			TaskARN: taskARN, Outcome: worldrecord.OutcomeNotSaved, EndedBy: worldrecord.EndedByTerminated, WorldSavedAt: &seed.SavedAt,
 		},
@@ -240,10 +240,34 @@ func TestKeeperRun_SigtermDuringPeriodicSave_SendsSaveOnBeforeTerminate(t *testi
 		ExitCode:    0,
 		StartedArgs: []string{skipDelayFlag},
 		Journal: []string{
-			"archive:restore", "record:running", "process:start",
+			"archive:restore", "record:running", "whitelist-file:write", "process:start",
 			"console:save-off", "console:save-all-flush", "archive:save",
 			"console:save-on", "process:terminate", "archive:save", "record:saved",
 		},
+		LastRecord: worldrecord.Record{
+			TaskARN: taskARN, Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByTerminated, WorldSavedAt: &savedAt,
+		},
+		Stored: worldkeepertest.World{SavedAt: savedAt, Label: firstSaveLabel},
+	})
+}
+
+// 条件: 起動前のホワイトリスト取得が失敗する
+// 内容: ホワイトリストを書き出さずに、サーバは起動し、終了コード 0 で終える
+func TestKeeperRun_InitialWhitelistFetchFails_StillStartsServer(t *testing.T) {
+	env := worldkeepertest.NewEnv()
+	env.Whitelist.FailFetch(errInjected)
+	terminate := make(chan struct{})
+	env.Process.SignalOnStart(terminate)
+	env.Process.ExitOnTerminate(0)
+	keeper := newKeeper(env)
+
+	exitCode := keeper.Run(context.Background(), terminate, nil)
+
+	savedAt := env.Clock.Now()
+	assertKeeperFacts(t, observeKeeper(env, exitCode), keeperFacts{
+		ExitCode:    0,
+		StartedArgs: []string{skipDelayFlag},
+		Journal:     []string{"archive:restore", "record:running", "process:start", "process:terminate", "archive:save", "record:saved"},
 		LastRecord: worldrecord.Record{
 			TaskARN: taskARN, Outcome: worldrecord.OutcomeSaved, EndedBy: worldrecord.EndedByTerminated, WorldSavedAt: &savedAt,
 		},

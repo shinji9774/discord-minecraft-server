@@ -23,6 +23,7 @@ const (
 	interactionTypePing    = 1
 	interactionTypeCommand = 2
 	optionTypeSubCommand   = 1
+	optionTypeString       = 3
 
 	responseTypePong            = 1
 	responseTypeChannelMessage  = 4
@@ -43,12 +44,16 @@ type interaction struct {
 	} `json:"member"`
 	User *discordUser `json:"user"`
 	Data struct {
-		Name    string `json:"name"`
-		Options []struct {
-			Name string `json:"name"`
-			Type int    `json:"type"`
-		} `json:"options"`
+		Name    string              `json:"name"`
+		Options []interactionOption `json:"options"`
 	} `json:"data"`
+}
+
+type interactionOption struct {
+	Name    string              `json:"name"`
+	Type    int                 `json:"type"`
+	Value   json.RawMessage     `json:"value"`
+	Options []interactionOption `json:"options"`
 }
 
 type discordUser struct {
@@ -112,13 +117,15 @@ func (h *Handler) handleCommand(ctx context.Context, in interaction) events.Lamb
 			Data: &responseData{Content: lifecycle.MsgFailed, Flags: flagEphemeral},
 		})
 	}
-	h.logger.Info("accepted command", "subcommand", inv.Subcommand, "guildId", inv.GuildID, "channelId", inv.ChannelID, "userId", inv.UserID)
+	h.logger.Info("accepted command", "command", inv.Command, "subcommand", inv.Subcommand, "guildId", inv.GuildID, "channelId", inv.ChannelID, "userId", inv.UserID)
 	return jsonResponse(interactionResponse{Type: responseTypeDeferredMessage, Data: &responseData{Flags: flagEphemeral}})
 }
 
 func toInvocation(in interaction) command.Invocation {
 	return command.Invocation{
+		Command:       in.Data.Name,
 		Subcommand:    subcommandOf(in),
+		Options:       stringOptionsOf(in),
 		ApplicationID: in.ApplicationID,
 		Token:         in.Token,
 		ChannelID:     in.ChannelID,
@@ -128,12 +135,32 @@ func toInvocation(in interaction) command.Invocation {
 }
 
 func subcommandOf(in interaction) string {
+	return firstSubcommand(in).Name
+}
+
+func firstSubcommand(in interaction) interactionOption {
 	for _, opt := range in.Data.Options {
 		if opt.Type == optionTypeSubCommand {
-			return opt.Name
+			return opt
 		}
 	}
-	return ""
+	return interactionOption{}
+}
+
+// stringOptionsOf は最初のサブコマンドの文字列オプションを集める。無ければ nil を返す。
+func stringOptionsOf(in interaction) map[string]string {
+	var options map[string]string
+	for _, opt := range firstSubcommand(in).Options {
+		var value string
+		if opt.Type != optionTypeString || json.Unmarshal(opt.Value, &value) != nil {
+			continue
+		}
+		if options == nil {
+			options = map[string]string{}
+		}
+		options[opt.Name] = value
+	}
+	return options
 }
 
 // userIDOf は、サーバ内では member.user、DM では user から実行者を取り出す。

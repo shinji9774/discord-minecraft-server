@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
+	"net/http"
 	"os"
 	"strings"
 
@@ -20,8 +22,11 @@ import (
 	"discord-minecraft-server/internal/envconfig"
 	"discord-minecraft-server/internal/fargate"
 	"discord-minecraft-server/internal/lifecycle"
+	"discord-minecraft-server/internal/mojang"
 	"discord-minecraft-server/internal/s3state"
 	"discord-minecraft-server/internal/serverping"
+	"discord-minecraft-server/internal/whitelist"
+	"discord-minecraft-server/internal/whiteliststore"
 	"discord-minecraft-server/internal/worker"
 )
 
@@ -61,15 +66,25 @@ func run(logger *slog.Logger) error {
 		return fmt.Errorf("load bot token: %w", err)
 	}
 	discordBaseURL := os.Getenv(discordapi.EnvBaseURL)
+	s3Client := s3.NewFromConfig(awsConfig, s3state.ConfigureClient)
+	stateStore := s3state.New(s3Client, env[envStateBucketName])
 	deps := lifecycle.Deps{
-		Store:    s3state.New(s3.NewFromConfig(awsConfig, s3state.ConfigureClient), env[envStateBucketName]),
+		Store:    stateStore,
 		Runner:   fargate.NewRunner(ecs.NewFromConfig(awsConfig), ec2.NewFromConfig(awsConfig), fargateConfig(env)),
 		Probe:    serverping.NewProbe(serverping.ProbeTimeout),
 		Notifier: discordmsg.NewChannelNotifier(token, discordBaseURL),
 		Clock:    lifecycle.SystemClock{},
 		Logger:   logger,
 	}
+	whitelistDeps := whitelist.Deps{
+		Store:    whiteliststore.NewStore(s3Client, env[envStateBucketName]),
+		Profiles: mojang.NewProfileClient(os.Getenv(mojang.EnvBaseURL), &http.Client{}),
+		Status:   stateStore,
+		Logger:   logger,
+	}
 	useCases := worker.NewUseCases(lifecycle.NewStartServer(deps), lifecycle.NewStopServer(deps), lifecycle.NewReportStatus(deps))
+	maps.Copy(useCases, worker.NewWhitelistUseCases(
+		whitelist.NewAddAccount(whitelistDeps), whitelist.NewRemoveAccount(whitelistDeps), whitelist.NewListAccounts(whitelistDeps)))
 	handler := worker.NewHandler(useCases, discordmsg.NewResponder(discordBaseURL), lifecycle.NewStartupMonitor(deps), logger)
 	lambda.Start(handler.Handle)
 	return nil

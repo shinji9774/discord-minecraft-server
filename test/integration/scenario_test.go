@@ -21,6 +21,8 @@ import (
 	"discord-minecraft-server/internal/fargate"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/s3state"
+	"discord-minecraft-server/internal/whitelist"
+	"discord-minecraft-server/internal/whiteliststore"
 	"discord-minecraft-server/internal/worldrecord"
 	"discord-minecraft-server/internal/worldstore"
 	"discord-minecraft-server/test/discordfake"
@@ -28,13 +30,18 @@ import (
 )
 
 const (
-	interactionToken = "interaction-token"
-	channelID        = "222"
-	guildID          = "333"
-	userID           = "444"
-	waitTimeout      = 30 * time.Second
-	pollInterval     = 100 * time.Millisecond
-	testTimestamp    = "1700000000"
+	interactionToken              = "interaction-token"
+	channelID                     = "222"
+	guildID                       = "333"
+	userID                        = "444"
+	waitTimeout                   = 30 * time.Second
+	pollInterval                  = 100 * time.Millisecond
+	testTimestamp                 = "1700000000"
+	discordInteractionTypeCommand = 2
+	discordOptionTypeSubCommand   = 1
+	discordOptionTypeString       = 3
+	steveName                     = "Steve"
+	steveID                       = "0123456789abcdef0123456789abcdef"
 )
 
 // endpoint は、worker が ec2fake から受け取るパブリック IP と GamePort の組である。
@@ -45,25 +52,50 @@ func resetFakes() {
 	lambdaF.Reset()
 	forwardToWorker()
 	s3F.Reset()
+	mojangF.Reset()
+	mojangF.Register(steveName, steveID)
 	ecsF.Reset()
 	ec2F.Reset()
 	ec2F.SetPublicIP(hostGatewayAlias)
 	minecraft.SetPlayers(0, 20)
 }
 
-func slashCommandBody(subcommand string) string {
-	return `{"type":2,"application_id":"` + discordfake.FakeApplicationID + `","token":"` + interactionToken +
-		`","channel_id":"` + channelID + `","guild_id":"` + guildID +
-		`","member":{"user":{"id":"` + userID + `"}},` +
-		`"data":{"name":"mc","options":[{"name":"` + subcommand + `","type":1}]}}`
+// commandBody は /<command> <subcommand> の Interaction の本文を返す。options は文字列オプション（type 3）として並べる。
+func commandBody(command, subcommand string, options map[string]string) string {
+	var optionList []map[string]any
+	for name, value := range options {
+		optionList = append(optionList, map[string]any{"name": name, "type": discordOptionTypeString, "value": value})
+	}
+	body, err := json.Marshal(map[string]any{
+		"type":           discordInteractionTypeCommand,
+		"application_id": discordfake.FakeApplicationID,
+		"token":          interactionToken,
+		"channel_id":     channelID,
+		"guild_id":       guildID,
+		"member":         map[string]any{"user": map[string]any{"id": userID}},
+		"data": map[string]any{
+			"name":    command,
+			"options": []map[string]any{{"name": subcommand, "type": discordOptionTypeSubCommand, "options": optionList}},
+		},
+	})
+	if err != nil {
+		panic(err)
+	}
+	return string(body)
+}
+
+// runCommand は /<command> <subcommand> を実行し、count 件目の応答の本文を返す。
+func runCommand(t *testing.T, command, subcommand string, options map[string]string, count int) string {
+	t.Helper()
+	invokeIngress(t, commandBody(command, subcommand, options), ingressPrivateKey)
+	responses := waitFor(t, func() []discordfake.Response { return discord.Responses() }, count)
+	return responses[count-1].Content
 }
 
 // runMC は /mc <subcommand> を実行し、count 件目の応答の本文を返す。
 func runMC(t *testing.T, subcommand string, count int) string {
 	t.Helper()
-	invokeIngress(t, slashCommandBody(subcommand), ingressPrivateKey)
-	responses := waitFor(t, func() []discordfake.Response { return discord.Responses() }, count)
-	return responses[count-1].Content
+	return runCommand(t, command.CommandName, subcommand, nil, count)
 }
 
 // channelNotices は、チャンネルへの投稿が count 件そろうまで待ち、本文を順に返す。
@@ -334,5 +366,84 @@ func TestTaskStopped_IdleStopWithSavedWorld_NotifiesIdleAndBackupOnce(t *testing
 	}
 	if len(notices) != noticesBefore+1 {
 		t.Errorf("got %d notices, want %d", len(notices), noticesBefore+1)
+	}
+}
+
+type whitelistAddFacts struct {
+	Reply   string
+	Stored  string
+	Notices []string
+}
+
+// addSteve は /whitelist add name=steve を実行し、応答を返す。
+func addSteve(t *testing.T, count int) string {
+	t.Helper()
+	return runCommand(t, command.WhitelistCommandName, command.SubcommandAdd, map[string]string{command.OptionAccountName: "steve"}, count)
+}
+
+// channelNoticeTexts は、これまでにチャンネルへ投稿された本文を返す（待たない）。無ければ nil。
+func channelNoticeTexts() []string {
+	var texts []string
+	for _, m := range discord.ChannelMessages() {
+		texts = append(texts, m.Content)
+	}
+	return texts
+}
+
+// storedWhitelist は正本の本文を返す。無ければ空文字列。
+func storedWhitelist() string {
+	body, _ := s3F.Object(stateBucket, whiteliststore.ObjectKey)
+	return string(body)
+}
+
+// 条件: 停止中・状態なしで /whitelist add name=steve を実行する
+// 内容: 正規の表記で追加して「次の起動時に反映」を応答し、正本に 1 件書き、チャンネルへは通知しない
+func TestWhitelist_AddWhileStopped_StoresEntryAndRepliesNextStart(t *testing.T) {
+	resetFakes()
+
+	reply := addSteve(t, 1)
+
+	waitForRIEIdle()
+	got := whitelistAddFacts{Reply: reply, Stored: storedWhitelist(), Notices: channelNoticeTexts()}
+	want := whitelistAddFacts{
+		Reply:  whitelist.MsgAccountAdded(steveName, whitelist.NoteOnNextStart),
+		Stored: `[{"uuid":"01234567-89ab-cdef-0123-456789abcdef","name":"Steve"}]`,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// 条件: /whitelist add の後に /whitelist list を実行する
+// 内容: 追加したアカウントの一覧を応答する
+func TestWhitelist_AddThenList_ListsAddedAccount(t *testing.T) {
+	resetFakes()
+	addSteve(t, 1)
+
+	reply := runCommand(t, command.WhitelistCommandName, command.SubcommandList, nil, 2)
+
+	if want := whitelist.MsgList([]string{steveName}); reply != want {
+		t.Errorf("got %q, want %q", reply, want)
+	}
+}
+
+type whitelistRemoveFacts struct {
+	Reply  string
+	Stored string
+}
+
+// 条件: /whitelist add の後に /whitelist remove name=Steve を実行する
+// 内容: 「次の起動時に反映」を応答し、正本を空の配列にする
+func TestWhitelist_AddThenRemove_EmptiesList(t *testing.T) {
+	resetFakes()
+	addSteve(t, 1)
+
+	reply := runCommand(t, command.WhitelistCommandName, command.SubcommandRemove, map[string]string{command.OptionAccountName: steveName}, 2)
+
+	waitForRIEIdle()
+	got := whitelistRemoveFacts{Reply: reply, Stored: storedWhitelist()}
+	want := whitelistRemoveFacts{Reply: whitelist.MsgAccountRemoved(steveName, whitelist.NoteOnNextStart), Stored: "[]"}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
 	}
 }

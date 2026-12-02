@@ -11,6 +11,25 @@ const (
 )
 
 const (
+	WhitelistPath         = "/data/whitelist.json" // サーバが読むホワイトリスト
+	WhitelistPollInterval = 30 * time.Second       // 稼働中に正本を確かめる間隔
+	WhitelistFetchTimeout = 10 * time.Second       // 1 回の確認の上限。起動前の適用が長く止まらないようにする
+)
+
+const (
+	EventWhitelistSyncFailed = "whitelist sync failed"
+	EventWhitelistApplied    = "whitelist applied"
+)
+
+const (
+	StepFetch  = "fetch"
+	StepWrite  = "write"
+	StepReload = "reload"
+)
+
+const AttrETag = "etag"
+
+const (
 	eventSaveStarted   = "world.save.started"
 	eventSaveSucceeded = "world.save.succeeded"
 	eventSaveFailed    = "world.save.failed"

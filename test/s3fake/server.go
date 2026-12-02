@@ -1,5 +1,5 @@
 // Package s3fake は Amazon S3 の PutObject・GetObject・DeleteObject の HTTP fake を提供する。
-// path-style（/{bucket}/{key}）だけに応え、PutObject の If-None-Match: * と、PutObject・DeleteObject の If-Match を条件付きの操作として扱う。
+// path-style（/{bucket}/{key}）だけに応え、PutObject の If-None-Match: * と、GetObject の If-None-Match（304）、PutObject・DeleteObject の If-Match を条件付きの操作として扱う。
 package s3fake
 
 import (
@@ -57,7 +57,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPut:
 		s.servePut(w, r, bucket, key)
 	case http.MethodGet:
-		s.serveGet(w, bucket, key)
+		s.serveGet(w, r, bucket, key)
 	case http.MethodDelete:
 		s.serveDelete(w, r, bucket, key)
 	default:
@@ -83,14 +83,18 @@ func (s *Server) servePut(w http.ResponseWriter, r *http.Request, bucket, key st
 	w.WriteHeader(http.StatusOK)
 }
 
-// serveGet は GetObject に応える。s.mu を保持して呼ぶ。
-func (s *Server) serveGet(w http.ResponseWriter, bucket, key string) {
+// serveGet は GetObject に応える。If-None-Match が現在の ETag と一致すれば、本文なしで 304 を返す。s.mu を保持して呼ぶ。
+func (s *Server) serveGet(w http.ResponseWriter, r *http.Request, bucket, key string) {
 	obj, ok := s.objects[bucket][key]
 	if !ok {
 		writeError(w, http.StatusNotFound, codeNoSuchKey)
 		return
 	}
 	w.Header().Set(headerETag, obj.etag)
+	if r.Header.Get(headerIfNoneMatch) == obj.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
 	_, _ = w.Write(obj.body)
 }
 

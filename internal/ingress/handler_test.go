@@ -90,10 +90,13 @@ func hexString(b []byte) string {
 }
 
 func commandBody(subcommand string) string {
+	return commandBodyWithData(`{"name":"mc","options":[{"name":"` + subcommand + `","type":1}]}`)
+}
+
+func commandBodyWithData(data string) string {
 	return `{"type":2,"application_id":"` + applicationID + `","token":"` + token +
 		`","channel_id":"` + channelID + `","guild_id":"` + guildID +
-		`","member":{"user":{"id":"` + userID + `"}},` +
-		`"data":{"name":"mc","options":[{"name":"` + subcommand + `","type":1}]}}`
+		`","member":{"user":{"id":"` + userID + `"}},"data":` + data + `}`
 }
 
 func newHandler(pub ed25519.PublicKey, invoker ingress.WorkerInvoker) *ingress.Handler {
@@ -117,8 +120,35 @@ func TestHandle_SignedCommand_DefersPrivatelyAndInvokesWorker(t *testing.T) {
 		Status: http.StatusOK,
 		Body:   `{"type":5,"data":{"flags":64}}`,
 		Invocations: []command.Invocation{{
-			Subcommand: command.SubcommandStart, ApplicationID: applicationID, Token: token,
+			Command: command.CommandName, Subcommand: command.SubcommandStart, ApplicationID: applicationID, Token: token,
 			ChannelID: channelID, GuildID: guildID, UserID: userID,
+		}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// 条件: 正しい署名の /whitelist add name:Steve を受ける
+// 内容: コマンド名・サブコマンド・文字列オプションつきで worker を 1 回呼ぶ
+func TestHandle_WhitelistAddCommand_InvokesWorkerWithCommandAndOptions(t *testing.T) {
+	pub, priv := newKeys(t)
+	invoker := &recordingInvoker{}
+	handler := newHandler(pub, invoker)
+	body := commandBodyWithData(`{"name":"whitelist","options":[{"name":"add","type":1,"options":[{"name":"name","type":3,"value":"Steve"}]}]}`)
+
+	resp, err := handler.Handle(context.Background(), signedRequest(priv, body))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ingressFacts{Status: resp.StatusCode, Body: resp.Body, Invocations: invoker.invocations(t)}
+	want := ingressFacts{
+		Status: http.StatusOK,
+		Body:   `{"type":5,"data":{"flags":64}}`,
+		Invocations: []command.Invocation{{
+			Command: command.WhitelistCommandName, Subcommand: command.SubcommandAdd, Options: map[string]string{"name": "Steve"},
+			ApplicationID: applicationID, Token: token, ChannelID: channelID, GuildID: guildID, UserID: userID,
 		}},
 	}
 	if !reflect.DeepEqual(got, want) {

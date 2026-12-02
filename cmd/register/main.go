@@ -30,6 +30,6 @@ func run() error {
 	if err := register.Run(context.Background(), rest.NewApplications(client)); err != nil {
 		return err
 	}
-	fmt.Println("registered /mc")
+	fmt.Println("registered /mc and /whitelist")
 	return nil
 }
