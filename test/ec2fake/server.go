@@ -1,4 +1,4 @@
-// Package ec2fake は EC2 の DescribeNetworkInterfaces を再現する HTTP fake である。
+// Package ec2fake は EC2 の DescribeNetworkInterfaces と Security Group のルール操作を再現する HTTP fake である。
 package ec2fake
 
 import (
@@ -12,6 +12,8 @@ const (
 	paramNetworkInterfaceID         = "NetworkInterfaceId.1"
 	xmlNamespace                    = "http://ec2.amazonaws.com/doc/2016-11-15/"
 	fakeRequestID                   = "00000000-0000-0000-0000-000000000000"
+	errorCodeInvalidAction          = "InvalidAction"
+	errorMessageUnsupportedAction   = "unsupported action"
 )
 
 type describeResponse struct {
@@ -39,9 +41,11 @@ type errorResponse struct {
 
 // Server は、どの ENI にも同じパブリック IP を返す。
 type Server struct {
-	mu       sync.Mutex
-	publicIP string
-	requests []string
+	mu            sync.Mutex
+	publicIP      string
+	requests      []string
+	rules         map[string][]Rule
+	rulesPageSize int
 }
 
 func New() *Server {
@@ -67,13 +71,30 @@ func (s *Server) Reset() {
 	defer s.mu.Unlock()
 	s.publicIP = ""
 	s.requests = nil
+	s.rules = nil
+	s.rulesPageSize = 0
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil || r.Form.Get("Action") != actionDescribeNetworkInterfaces {
-		writeXML(w, http.StatusBadRequest, errorResponse{Code: "InvalidAction", Message: "unsupported action", RequestID: fakeRequestID})
+	if err := r.ParseForm(); err != nil {
+		writeError(w, errorCodeInvalidAction, errorMessageUnsupportedAction)
 		return
 	}
+	switch r.Form.Get("Action") {
+	case actionDescribeNetworkInterfaces:
+		s.describeNetworkInterfaces(w, r)
+	case actionDescribeSecurityGroupRules:
+		s.describeSecurityGroupRules(w, r)
+	case actionAuthorizeSecurityGroupIngress:
+		s.authorizeSecurityGroupIngress(w, r)
+	case actionRevokeSecurityGroupIngress:
+		s.revokeSecurityGroupIngress(w, r)
+	default:
+		writeError(w, errorCodeInvalidAction, errorMessageUnsupportedAction)
+	}
+}
+
+func (s *Server) describeNetworkInterfaces(w http.ResponseWriter, r *http.Request) {
 	eni := r.Form.Get(paramNetworkInterfaceID)
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -83,6 +104,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		item.Association = &association{PublicIP: s.publicIP}
 	}
 	writeXML(w, http.StatusOK, describeResponse{Xmlns: xmlNamespace, RequestID: fakeRequestID, Items: []networkInterface{item}})
+}
+
+func writeError(w http.ResponseWriter, code, message string) {
+	writeXML(w, http.StatusBadRequest, errorResponse{Code: code, Message: message, RequestID: fakeRequestID})
 }
 
 func writeXML(w http.ResponseWriter, status int, body any) {

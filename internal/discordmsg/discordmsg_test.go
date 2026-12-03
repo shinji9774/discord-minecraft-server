@@ -50,12 +50,33 @@ func TestRespond_Accepted_UpdatesOriginalResponse(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []discordfake.Response{{
-		ApplicationID: discordfake.FakeApplicationID,
-		Token:         interactionToken,
-		Content:       lifecycle.MsgStartAccepted,
-		Files:         map[string]string{},
+		ApplicationID:      discordfake.FakeApplicationID,
+		Token:              interactionToken,
+		Content:            lifecycle.MsgStartAccepted,
+		Files:              map[string]string{},
+		SuppressesMentions: true,
 	}}
 	if got := fake.Responses(); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v, want %+v", got, want)
+	}
+}
+
+// 条件: メンションを含む応答を Respond で更新する
+// 内容: allowed_mentions を {"parse":[]} にして、誰にも通知しない
+func TestRespond_Accepted_SuppressesMentions(t *testing.T) {
+	fake, baseURL := newFake(t)
+
+	err := discordmsg.NewResponder(baseURL).Respond(context.Background(), invocation(), "<@"+userID+"> を追加しました")
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []bool
+	for _, response := range fake.Responses() {
+		got = append(got, response.SuppressesMentions)
+	}
+	want := []bool{true}
+	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}
 }

@@ -5,7 +5,7 @@ package command
 type Invocation struct {
 	Command    string `json:"command"`
 	Subcommand string `json:"subcommand"`
-	// Options は文字列オプションの名前と値である。無ければ nil。
+	// Options は文字列型とユーザー型のオプションの名前と値である。無ければ nil。
 	Options       map[string]string `json:"options,omitempty"`
 	ApplicationID string            `json:"applicationId"`
 	// Token は interaction token。ログに出さない。

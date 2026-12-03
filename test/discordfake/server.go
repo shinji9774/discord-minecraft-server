@@ -51,6 +51,8 @@ type Response struct {
 	Token         string
 	Content       string
 	Files         map[string]string // ファイル名 → 中身。添付が無ければ空の map
+	// SuppressesMentions は、allowed_mentions があり、parse・users とも空（誰にも通知しない）。
+	SuppressesMentions bool
 }
 
 // ChannelMessage はチャンネルへの投稿（POST .../channels/{id}/messages）。
@@ -252,7 +254,7 @@ func (s *Server) serveResponseUpdate(w http.ResponseWriter, r *http.Request, seg
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	resp := Response{ApplicationID: segments[n-4], Token: segments[n-3], Content: payload.Content, Files: files}
+	resp := Response{ApplicationID: segments[n-4], Token: segments[n-3], Content: payload.Content, Files: files, SuppressesMentions: payload.suppressesMentions()}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()

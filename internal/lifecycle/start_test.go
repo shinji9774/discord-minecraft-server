@@ -184,3 +184,58 @@ func TestStartServer_RecordTaskFails_StopsLaunchedTaskAndReturnsError(t *testing
 		t.Errorf("got  %s\nwant %s", toJSON(got), toJSON(want))
 	}
 }
+
+// 条件: 停止中に /mc start を実行する
+// 内容: 接続許可の掃除を 1 回だけ行い、タスクを 1 つ起動する
+func TestStartServer_Stopped_PrunesOnceAndLaunches(t *testing.T) {
+	env := lifecycletest.NewEnv()
+
+	reply := start(t, env)
+
+	type result struct {
+		Prunes int
+		Runs   int
+		Reply  string
+	}
+	got := result{Prunes: env.Permits.PruneCount(), Runs: env.Runner.RunCount(), Reply: reply.Text}
+	want := result{Prunes: 1, Runs: 1, Reply: lifecycle.MsgStartAccepted}
+	if !reflectEqual(got, want) {
+		t.Errorf("got  %s\nwant %s", toJSON(got), toJSON(want))
+	}
+}
+
+// 条件: 停止中に /mc start を実行したが、接続許可の掃除に失敗する
+// 内容: R8 を返し、状態を消し、RunTask も通知も行わない（通知より前に掃除する）
+func TestStartServer_PruneFails_DeletesStateAndDoesNotLaunch(t *testing.T) {
+	env := lifecycletest.NewEnv()
+	env.Permits.Fail(errors.New("security group unavailable"))
+
+	reply := start(t, env)
+
+	assertFacts(t, observe(env, reply), facts{Reply: lifecycle.MsgFailed})
+}
+
+// 条件: 起動中・稼働中・停止処理中に /mc start を実行する
+// 内容: 接続許可の掃除を行わない
+func TestStartServer_Busy_DoesNotPrune(t *testing.T) {
+	cases := []struct {
+		name  string
+		state lifecycle.State
+	}{
+		{"起動中", startingState()},
+		{"稼働中", runningState()},
+		{"停止処理中", stoppingState(lifecycle.StopCauseUser)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			env := lifecycletest.NewEnv()
+			seed(env, tc.state)
+
+			start(t, env)
+
+			if got := env.Permits.PruneCount(); got != 0 {
+				t.Errorf("PruneCount = %d, want 0", got)
+			}
+		})
+	}
+}

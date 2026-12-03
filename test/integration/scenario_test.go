@@ -11,12 +11,14 @@ import (
 	"net"
 	"net/http"
 	"reflect"
+	"regexp"
 	"strconv"
 	"testing"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"discord-minecraft-server/internal/allowlist"
 	"discord-minecraft-server/internal/command"
 	"discord-minecraft-server/internal/fargate"
 	"discord-minecraft-server/internal/lifecycle"
@@ -26,6 +28,7 @@ import (
 	"discord-minecraft-server/internal/worldrecord"
 	"discord-minecraft-server/internal/worldstore"
 	"discord-minecraft-server/test/discordfake"
+	"discord-minecraft-server/test/ec2fake"
 	"discord-minecraft-server/test/ecsfake"
 )
 
@@ -41,8 +44,17 @@ const (
 	discordOptionTypeSubCommand   = 1
 	discordOptionTypeString       = 3
 	steveName                     = "Steve"
+	steveDiscordUserID            = "123"
 	steveID                       = "0123456789abcdef0123456789abcdef"
+	taskStatusRunning             = "RUNNING"
+	taskHealthHealthy             = "HEALTHY"
+	playerSourceIP                = "203.0.113.7"
+	playerSourceCIDR              = playerSourceIP + "/32"
+	protocolTCP                   = "tcp"
 )
+
+// joinLinkPattern は /mc join の応答に含まれるリンクから、トークンを取り出す。
+var joinLinkPattern = regexp.MustCompile(regexp.QuoteMeta(joinBaseURL) + `/join/(\S+)`)
 
 // endpoint は、worker が ec2fake から受け取るパブリック IP と GamePort の組である。
 var endpoint = net.JoinHostPort(hostGatewayAlias, strconv.Itoa(lifecycle.GamePort))
@@ -57,7 +69,6 @@ func resetFakes() {
 	ecsF.Reset()
 	ec2F.Reset()
 	ec2F.SetPublicIP(hostGatewayAlias)
-	minecraft.SetPlayers(0, 20)
 }
 
 // commandBody は /<command> <subcommand> の Interaction の本文を返す。options は文字列オプション（type 3）として並べる。
@@ -122,10 +133,23 @@ func waitFor[T any](t *testing.T, list func() []T, count int) []T {
 	return nil
 }
 
+// markTaskHealthy は起動した 1 件目のタスクを、コンテナヘルスが HEALTHY の状態にする（起動完了の合図）。
+func markTaskHealthy(t *testing.T) {
+	t.Helper()
+	waitFor(t, func() []ecsfake.RunTaskRequest { return ecsF.RunTaskRequests() }, 1)
+	ecsF.SetTask(ecsfake.TaskARN(1), ecsfake.Task{
+		LastStatus:         taskStatusRunning,
+		DesiredStatus:      taskStatusRunning,
+		NetworkInterfaceID: ecsfake.NetworkInterfaceID(1),
+		HealthStatus:       taskHealthHealthy,
+	})
+}
+
 // startUntilReady は起動を実行し、N1 と N2 が届くまで待つ（Arrange 用）。
 func startUntilReady(t *testing.T) {
 	t.Helper()
 	runMC(t, command.SubcommandStart, 1)
+	markTaskHealthy(t)
 	channelNotices(t, 2)
 }
 
@@ -240,6 +264,7 @@ func TestStart_Stopped_NotifiesEndpointWhenReady(t *testing.T) {
 
 	reply := runMC(t, command.SubcommandStart, 1)
 
+	markTaskHealthy(t)
 	var providers [][]string
 	notices := channelNotices(t, 2)
 	for _, req := range ecsF.RunTaskRequests() {
@@ -257,17 +282,15 @@ func TestStart_Stopped_NotifiesEndpointWhenReady(t *testing.T) {
 	}
 }
 
-// 条件: 稼働中に 2/20 人が接続していて /mc status を実行する
-// 内容: 接続先と人数を応答する
-func TestStatus_Running_RepliesEndpointAndPlayers(t *testing.T) {
+// 条件: 稼働中に /mc status を実行する
+// 内容: 接続先だけを応答する（人数は含めない）
+func TestStatus_Running_RepliesEndpointOnly(t *testing.T) {
 	resetFakes()
 	startUntilReady(t)
-	players := lifecycle.Players{Online: 2, Max: 20}
-	minecraft.SetPlayers(players.Online, players.Max)
 
 	reply := runMC(t, command.SubcommandStatus, 2)
 
-	if want := lifecycle.MsgStatusRunning(endpoint, players); reply != want {
+	if want := lifecycle.MsgAlreadyRunning(endpoint); reply != want {
 		t.Errorf("got %q, want %q", reply, want)
 	}
 }
@@ -378,7 +401,7 @@ type whitelistAddFacts struct {
 // addSteve は /whitelist add name=steve を実行し、応答を返す。
 func addSteve(t *testing.T, count int) string {
 	t.Helper()
-	return runCommand(t, command.WhitelistCommandName, command.SubcommandAdd, map[string]string{command.OptionAccountName: "steve"}, count)
+	return runCommand(t, command.WhitelistCommandName, command.SubcommandAdd, map[string]string{command.OptionAccountName: "steve", command.OptionDiscordUser: steveDiscordUserID}, count)
 }
 
 // channelNoticeTexts は、これまでにチャンネルへ投稿された本文を返す（待たない）。無ければ nil。
@@ -406,8 +429,8 @@ func TestWhitelist_AddWhileStopped_StoresEntryAndRepliesNextStart(t *testing.T) 
 	waitForRIEIdle()
 	got := whitelistAddFacts{Reply: reply, Stored: storedWhitelist(), Notices: channelNoticeTexts()}
 	want := whitelistAddFacts{
-		Reply:  whitelist.MsgAccountAdded(steveName, whitelist.NoteOnNextStart),
-		Stored: `[{"uuid":"01234567-89ab-cdef-0123-456789abcdef","name":"Steve"}]`,
+		Reply:  whitelist.MsgAccountAdded(steveName, steveDiscordUserID, whitelist.NoteOnNextStart),
+		Stored: `[{"uuid":"01234567-89ab-cdef-0123-456789abcdef","name":"Steve","discordUserId":"` + steveDiscordUserID + `"}]`,
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -422,7 +445,7 @@ func TestWhitelist_AddThenList_ListsAddedAccount(t *testing.T) {
 
 	reply := runCommand(t, command.WhitelistCommandName, command.SubcommandList, nil, 2)
 
-	if want := whitelist.MsgList([]string{steveName}); reply != want {
+	if want := whitelist.MsgList(whitelist.List{{Name: steveName, DiscordUserID: steveDiscordUserID}}); reply != want {
 		t.Errorf("got %q, want %q", reply, want)
 	}
 }
@@ -445,5 +468,73 @@ func TestWhitelist_AddThenRemove_EmptiesList(t *testing.T) {
 	want := whitelistRemoveFacts{Reply: whitelist.MsgAccountRemoved(steveName, whitelist.NoteOnNextStart), Stored: "[]"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// joinRequest は /join のリンクを API Gateway（HTTP API）から開いたときのイベントを RIE へ送り、応答の statusCode を返す。
+func joinRequest(t *testing.T, method, token string) int {
+	t.Helper()
+	event := events.APIGatewayV2HTTPRequest{
+		PathParameters: map[string]string{"token": token},
+		RequestContext: events.APIGatewayV2HTTPRequestContext{
+			HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{Method: method, SourceIP: playerSourceIP},
+		},
+	}
+	payload, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp events.APIGatewayV2HTTPResponse
+	raw := invokeRIE(t, joinURL, payload)
+	if err := json.Unmarshal([]byte(raw), &resp); err != nil {
+		t.Fatalf("join の応答が解釈できない: %v: %s", err, raw)
+	}
+	return resp.StatusCode
+}
+
+type joinFacts struct {
+	ConfirmStatus  int
+	RegisterStatus int
+	Rules          []ec2fake.Rule
+}
+
+// 条件: /whitelist add で紐づけた利用者が稼働中に /mc join を実行し、リンクを送信元 IP から GET・POST する
+// 内容: どちらも 200 を返し、送信元 IP の /32 がゲームポートの Security Group ルールに登録される
+func TestJoin_LinkedUserWhileRunning_RegistersSourceIPInSecurityGroup(t *testing.T) {
+	resetFakes()
+	runCommand(t, command.WhitelistCommandName, command.SubcommandAdd, map[string]string{command.OptionAccountName: steveName, command.OptionDiscordUser: userID}, 1)
+	runMC(t, command.SubcommandStart, 2)
+	markTaskHealthy(t)
+	channelNotices(t, 2)
+	reply := runMC(t, command.SubcommandJoin, 3)
+	match := joinLinkPattern.FindStringSubmatch(reply)
+	if match == nil {
+		t.Fatalf("join reply has no link: %q", reply)
+	}
+	token := match[1]
+
+	confirmStatus := joinRequest(t, http.MethodGet, token)
+	registerStatus := joinRequest(t, http.MethodPost, token)
+
+	got := joinFacts{ConfirmStatus: confirmStatus, RegisterStatus: registerStatus, Rules: ec2F.Rules(securityGroupID)}
+	want := joinFacts{
+		ConfirmStatus:  http.StatusOK,
+		RegisterStatus: http.StatusOK,
+		Rules:          []ec2fake.Rule{{Protocol: protocolTCP, FromPort: lifecycle.GamePort, ToPort: lifecycle.GamePort, CIDRv4: playerSourceCIDR}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got  %+v\nwant %+v", got, want)
+	}
+}
+
+// 条件: 紐づけのない利用者が /mc join を実行する
+// 内容: 管理者による登録が必要だと応答する
+func TestJoin_UnlinkedUser_RepliesRegistrationRequired(t *testing.T) {
+	resetFakes()
+
+	reply := runMC(t, command.SubcommandJoin, 1)
+
+	if want := allowlist.MsgLinkRequired; reply != want {
+		t.Errorf("got %q, want %q", reply, want)
 	}
 }

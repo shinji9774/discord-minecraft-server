@@ -140,6 +140,34 @@ func TestDescribe_RunningTask_ReturnsPublicIPFromENI(t *testing.T) {
 	}
 }
 
+// 条件: ECS のヘルスステータスが HEALTHY・UNKNOWN・UNHEALTHY のタスクを Describe する
+// 内容: HEALTHY のときだけ Healthy を true で返す
+func TestDescribe_HealthStatus_ReportsHealthy(t *testing.T) {
+	cases := []struct {
+		healthStatus string
+		want         bool
+	}{
+		{"HEALTHY", true},
+		{"UNKNOWN", false},
+		{"UNHEALTHY", false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.healthStatus, func(t *testing.T) {
+			runner, f := newRunner(t, fargate.CapacityProviderSpot)
+			f.ECS.SetTask(ecsfake.TaskARN(1), ecsfake.Task{LastStatus: "RUNNING", DesiredStatus: "RUNNING", HealthStatus: tc.healthStatus})
+
+			task, err := runner.Describe(context.Background(), ecsfake.TaskARN(1))
+
+			if err != nil {
+				t.Fatal(err)
+			}
+			if task.Healthy != tc.want {
+				t.Errorf("Healthy = %v, want %v", task.Healthy, tc.want)
+			}
+		})
+	}
+}
+
 // 条件: 停止済みのタスクを Describe する
 // 内容: 停止の様子と停止時刻を返し、EC2 には問い合わせない
 func TestDescribe_StoppedTask_ReturnsStoppedWithoutLookup(t *testing.T) {

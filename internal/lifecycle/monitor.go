@@ -8,7 +8,7 @@ import (
 	"strconv"
 )
 
-// StartupMonitor は、接続可能になったら接続先を通知する。StartTimeout で時間切れにする。
+// StartupMonitor は、コンテナがヘルスチェックに通ったら接続先を通知する。StartTimeout で時間切れにする。
 type StartupMonitor struct {
 	d Deps
 }
@@ -34,7 +34,7 @@ func (m *StartupMonitor) WaitUntilReady(ctx context.Context, started Snapshot) e
 	}
 }
 
-// check はタスクとサーバを 1 回確かめる。監視を終えるときは done を true にする。
+// check はタスクを 1 回確かめる。監視を終えるときは done を true にする。
 func (m *StartupMonitor) check(ctx context.Context, started Snapshot) (done bool, err error) {
 	taskARN := started.State.TaskARN
 	task, err := m.d.Runner.Describe(ctx, taskARN)
@@ -46,14 +46,10 @@ func (m *StartupMonitor) check(ctx context.Context, started Snapshot) (done bool
 		m.d.Logger.Info("task is stopping; monitor ends", "taskArn", taskARN)
 		return true, nil
 	}
-	if task.PublicIP == "" {
+	if task.PublicIP == "" || !task.Healthy {
 		return false, nil
 	}
 	endpoint := net.JoinHostPort(task.PublicIP, strconv.Itoa(GamePort))
-	players, err := m.d.Probe.Probe(ctx, endpoint)
-	if err != nil || players.Max == 0 {
-		return false, nil
-	}
 	return true, m.markRunning(ctx, started, endpoint)
 }
 

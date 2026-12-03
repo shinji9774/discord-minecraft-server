@@ -60,6 +60,7 @@ type Task struct {
 	DesiredStatus      string
 	NetworkInterfaceID string
 	StoppedAt          time.Time
+	HealthStatus       string
 }
 
 type Server struct {
@@ -157,6 +158,7 @@ type wireTask struct {
 	LastStatus    string           `json:"lastStatus"`
 	DesiredStatus string           `json:"desiredStatus"`
 	StoppedAt     *float64         `json:"stoppedAt,omitempty"`
+	HealthStatus  string           `json:"healthStatus,omitempty"`
 	Attachments   []wireAttachment `json:"attachments,omitempty"`
 }
 
@@ -254,7 +256,7 @@ func toRunTaskRequest(in runTaskInput) RunTaskRequest {
 }
 
 func toWire(taskARN string, task Task) wireTask {
-	wire := wireTask{TaskARN: taskARN, LastStatus: task.LastStatus, DesiredStatus: task.DesiredStatus}
+	wire := wireTask{TaskARN: taskARN, LastStatus: task.LastStatus, DesiredStatus: task.DesiredStatus, HealthStatus: task.HealthStatus}
 	if !task.StoppedAt.IsZero() {
 		stoppedAt := float64(task.StoppedAt.Unix())
 		wire.StoppedAt = &stoppedAt

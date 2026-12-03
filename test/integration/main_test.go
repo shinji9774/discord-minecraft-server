@@ -1,6 +1,6 @@
 //go:build integration
 
-// Package integration は Lambda RIE 上の ingress・worker・taskstopped を fake の外部サービスにつないで動かす結合テスト。
+// Package integration は Lambda RIE 上の ingress・worker・taskstopped・join を fake の外部サービスにつないで動かす結合テスト。
 package integration
 
 import (
@@ -26,7 +26,6 @@ import (
 	"discord-minecraft-server/test/ec2fake"
 	"discord-minecraft-server/test/ecsfake"
 	"discord-minecraft-server/test/lambdafake"
-	"discord-minecraft-server/test/mcfake"
 	"discord-minecraft-server/test/mojangfake"
 	"discord-minecraft-server/test/s3fake"
 	"discord-minecraft-server/test/ssmfake"
@@ -52,9 +51,8 @@ const (
 	subnetIDs             = "subnet-aaaa,subnet-bbbb"
 	securityGroupID       = "sg-minecraft"
 	capacityProvider      = "FARGATE_SPOT"
-	// minecraftListenAddr は Server List Ping の fake の待ち受け先。worker のコンテナは host-gateway 経由で
-	// ホストの 25565 番へ接続するため、ホストの 25565 番が空いている必要がある。
-	minecraftListenAddr = "0.0.0.0:25565"
+	// joinBaseURL は worker が /mc join で発行するリンクの基点。RIE は API Gateway のパスを解釈しないので、実在しなくてよい。
+	joinBaseURL = "https://join.example.test"
 )
 
 // rieInvocationMu は RIE への呼び出し（worker・taskstopped）を 1 件ずつにする。
@@ -62,19 +60,19 @@ var rieInvocationMu sync.Mutex
 
 // 結合テスト全体で共有する、fake と RIE コンテナ。
 var (
-	discord   *discordfake.Server
-	lambdaF   *lambdafake.Server
-	ssm       *ssmfake.Server
-	s3F       *s3fake.Server
-	ecsF      *ecsfake.Server
-	ec2F      *ec2fake.Server
-	minecraft *mcfake.Server
-	mojangF   *mojangfake.Server
+	discord *discordfake.Server
+	lambdaF *lambdafake.Server
+	ssm     *ssmfake.Server
+	s3F     *s3fake.Server
+	ecsF    *ecsfake.Server
+	ec2F    *ec2fake.Server
+	mojangF *mojangfake.Server
 
 	ingressPrivateKey ed25519.PrivateKey
 	ingressURL        string
 	workerURL         string
 	taskStoppedURL    string
+	joinURL           string
 	containers        []testcontainers.Container
 )
 
@@ -99,9 +97,6 @@ func setUp(ctx context.Context) error {
 	ssm.SetParameter(botTokenParameterName, botTokenValue)
 	ec2F.SetPublicIP(hostGatewayAlias)
 	var err error
-	if minecraft, err = mcfake.Listen(minecraftListenAddr); err != nil {
-		return fmt.Errorf("listen minecraft fake: %w", err)
-	}
 	urls := map[string]string{}
 	for name, fake := range map[string]http.Handler{"discord": discord, "lambda": lambdaF, "ssm": ssm, "s3": s3F, "mojang": mojangF, "ecs": ecsF, "ec2": ec2F} {
 		if urls[name], err = serveFake(fake); err != nil {
@@ -115,6 +110,12 @@ func setUp(ctx context.Context) error {
 		"STATE_BUCKET_NAME":        stateBucket,
 		"AWS_ENDPOINT_URL_S3":      urls["s3"],
 	}
+	joinEnv := map[string]string{
+		"STATE_BUCKET_NAME":           stateBucket,
+		"AWS_ENDPOINT_URL_S3":         urls["s3"],
+		"MINECRAFT_SECURITY_GROUP_ID": securityGroupID,
+		"AWS_ENDPOINT_URL_EC2":        urls["ec2"],
+	}
 	workerEnv := merge(discordAndState, map[string]string{
 		"MINECRAFT_CLUSTER_ARN":         clusterARN,
 		"MINECRAFT_TASK_DEFINITION_ARN": taskDefinitionARN,
@@ -123,6 +124,7 @@ func setUp(ctx context.Context) error {
 		"CAPACITY_PROVIDER":             capacityProvider,
 		"AWS_ENDPOINT_URL_ECS":          urls["ecs"],
 		"AWS_ENDPOINT_URL_EC2":          urls["ec2"],
+		"JOIN_BASE_URL":                 joinBaseURL,
 		mojang.EnvBaseURL:               urls["mojang"],
 	})
 	if workerURL, err = startLambda(ctx, "/worker", workerEnv); err != nil {
@@ -130,6 +132,9 @@ func setUp(ctx context.Context) error {
 	}
 	forwardToWorker()
 	if taskStoppedURL, err = startLambda(ctx, "/taskstopped", discordAndState); err != nil {
+		return err
+	}
+	if joinURL, err = startLambda(ctx, "/join", joinEnv); err != nil {
 		return err
 	}
 	publicKey, privateKey, err := ed25519.GenerateKey(rand.Reader)
@@ -168,9 +173,6 @@ func merge(base, extra map[string]string) map[string]string {
 func tearDown(ctx context.Context) {
 	for _, container := range containers {
 		_ = testcontainers.TerminateContainer(container, testcontainers.StopContext(ctx))
-	}
-	if minecraft != nil {
-		_ = minecraft.Close()
 	}
 }
 

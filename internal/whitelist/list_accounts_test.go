@@ -29,26 +29,26 @@ func TestListAccountsExecute_EmptyStore_RepliesEmptyGuide(t *testing.T) {
 }
 
 // 条件: 登録済みのアカウントがあるときに一覧を見る
-// 内容: 追加した順に名前を並べて応答する
-func TestListAccountsExecute_Entries_RepliesNamesInAddedOrder(t *testing.T) {
+// 内容: 追加した順に、紐づく Discord ユーザーのメンションまたは「未紐づけ」を添えて並べて応答する
+func TestListAccountsExecute_LinkedAndUnlinked_ShowsMentionOrUnlinked(t *testing.T) {
 	e := newEnv()
-	e.Store.Seed(whitelist.List{steve, alex})
+	e.Store.Seed(whitelist.List{steveLinked, alex})
 
 	reply := executeList(t, e)
 
-	assertReply(t, reply, whitelist.MsgList([]string{"Steve", "Alex"}))
+	assertReply(t, reply, "ホワイトリスト（2 件）:\n- `Steve`: <@123>\n- `Alex`: 未紐づけ")
 }
 
 // 条件: アカウントを追加した直後に、同じ正本で一覧を見る
 // 内容: サーバへの反映を待たず、追加したアカウントが含まれる
 func TestListAccountsExecute_AfterAdd_IncludesAddedAccount(t *testing.T) {
 	e := newEnv()
-	e.Profiles.Add(whitelist.Profile(steve))
+	e.Profiles.Add(steveProfile)
 	executeAdd(t, e, "steve")
 
 	reply := executeList(t, e)
 
-	assertReply(t, reply, whitelist.MsgList([]string{"Steve"}))
+	assertReply(t, reply, whitelist.MsgList(whitelist.List{steveLinked}))
 }
 
 func assertReply(t *testing.T, got lifecycle.Reply, wantText string) {

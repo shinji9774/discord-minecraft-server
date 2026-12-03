@@ -8,6 +8,8 @@ import (
 	"sync"
 	"testing"
 
+	"discord-minecraft-server/internal/allowlist"
+	"discord-minecraft-server/internal/allowlist/allowlisttest"
 	"discord-minecraft-server/internal/command"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/lifecycle/lifecycletest"
@@ -129,6 +131,7 @@ func TestNewUseCases_EachSubcommand_RunsMatchingUseCase(t *testing.T) {
 		{command.SubcommandStart, nil, []string{"respond: " + lifecycle.MsgStartAccepted, "monitor"}},
 		{command.SubcommandStop, &running, []string{"respond: " + lifecycle.MsgStopAccepted}},
 		{command.SubcommandStatus, nil, []string{"respond: " + lifecycle.MsgStatusStopped}},
+		{command.SubcommandJoin, nil, []string{"respond: " + allowlist.MsgLinkRequired}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.subcommand, func(t *testing.T) {
@@ -138,7 +141,8 @@ func TestNewUseCases_EachSubcommand_RunsMatchingUseCase(t *testing.T) {
 				env.Store.Seed(*tc.state)
 			}
 			d := env.Deps()
-			useCases := worker.NewUseCases(lifecycle.NewStartServer(d), lifecycle.NewStopServer(d), lifecycle.NewReportStatus(d))
+			useCases := worker.NewUseCases(lifecycle.NewStartServer(d), lifecycle.NewStopServer(d), lifecycle.NewReportStatus(d),
+				allowlist.NewIssueLink(allowlisttest.NewEnv().Deps()))
 
 			got := handle(useCases, nil, invocation(tc.subcommand))
 
@@ -159,12 +163,12 @@ func TestHandle_WhitelistAdd_RespondsAddedMessage(t *testing.T) {
 	inv := command.Invocation{
 		Command:    command.WhitelistCommandName,
 		Subcommand: command.SubcommandAdd,
-		Options:    map[string]string{command.OptionAccountName: "steve"},
+		Options:    map[string]string{command.OptionAccountName: "steve", command.OptionDiscordUser: "123"},
 	}
 
 	got := handle(useCases, nil, inv)
 
-	want := handleFacts{Journal: []string{"respond: " + whitelist.MsgAccountAdded("Steve", whitelist.NoteOnNextStart)}}
+	want := handleFacts{Journal: []string{"respond: " + whitelist.MsgAccountAdded("Steve", "123", whitelist.NoteOnNextStart)}}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v, want %+v", got, want)
 	}

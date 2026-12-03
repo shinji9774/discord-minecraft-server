@@ -9,6 +9,13 @@ import (
 
 // Entry はホワイトリストに載る 1 アカウント。
 type Entry struct {
+	UUID          string `json:"uuid"`
+	Name          string `json:"name"`
+	DiscordUserID string `json:"discordUserId,omitempty"` // 紐づけが無ければ ""
+}
+
+// serverEntry は Minecraft サーバが読む whitelist.json の 1 件。
+type serverEntry struct {
 	UUID string `json:"uuid"`
 	Name string `json:"name"`
 }
@@ -34,6 +41,30 @@ func (l List) FindByName(name string) (Entry, bool) {
 		}
 	}
 	return Entry{}, false
+}
+
+// IsLinkedTo は discordUserID に紐づくエントリがあるかを返す。空の ID には常に false を返す。
+func (l List) IsLinkedTo(discordUserID string) bool {
+	if discordUserID == "" {
+		return false
+	}
+	for _, e := range l {
+		if e.DiscordUserID == discordUserID {
+			return true
+		}
+	}
+	return false
+}
+
+// LinkedUserIDs はエントリに紐づく Discord ユーザー ID の集合を返す。未紐づけは含めない。
+func (l List) LinkedUserIDs() map[string]struct{} {
+	ids := make(map[string]struct{})
+	for _, e := range l {
+		if e.DiscordUserID != "" {
+			ids[e.DiscordUserID] = struct{}{}
+		}
+	}
+	return ids
 }
 
 // Added は末尾に e を加えた List を返す。
@@ -73,5 +104,16 @@ func (l List) Encode() []byte {
 	}
 	// Entry は文字列だけの構造体なので Marshal は失敗しない
 	data, _ := json.Marshal(l)
+	return data
+}
+
+// EncodeForServer は List を Minecraft サーバが読む whitelist.json の内容にする。Discord ユーザーとの紐づけは含めない。
+func (l List) EncodeForServer() []byte {
+	entries := make([]serverEntry, 0, len(l))
+	for _, e := range l {
+		entries = append(entries, serverEntry{UUID: e.UUID, Name: e.Name})
+	}
+	// serverEntry は文字列だけの構造体なので Marshal は失敗しない
+	data, _ := json.Marshal(entries)
 	return data
 }

@@ -17,7 +17,6 @@ const (
 
 // allMessages は応答（R）と通知（N）の文面を、設計書の記号で引けるようにまとめる。
 func allMessages() map[string]string {
-	players := lifecycle.Players{Online: 2, Max: 20}
 	return map[string]string{
 		"R1":            lifecycle.MsgStartAccepted,
 		"R2":            lifecycle.MsgAlreadyStarting,
@@ -30,8 +29,6 @@ func allMessages() map[string]string {
 		"R7-stopped":    lifecycle.MsgStatusStopped,
 		"R7-starting":   lifecycle.MsgStatusStarting,
 		"R7-stopping":   lifecycle.MsgStatusStopping,
-		"R7-running":    lifecycle.MsgStatusRunning(sampleEndpoint, players),
-		"R7-unknown":    lifecycle.MsgStatusRunningUnknownPlayers(sampleEndpoint),
 		"R8":            lifecycle.MsgFailed,
 		"R-cannot-post": lifecycle.MsgCannotPost,
 		"N1":            lifecycle.NoticeStarting(sampleUserID),
@@ -64,14 +61,12 @@ func TestMessages_InterruptionMarker_AppearsOnlyInN8(t *testing.T) {
 	}
 }
 
-// 条件: 接続先・人数・理由を埋め込む文面を作る
+// 条件: 接続先・理由を埋め込む文面を作る
 // 内容: 渡した値がそのまま文面に現れる
 func TestMessages_WithArguments_EmbedValues(t *testing.T) {
-	players := lifecycle.Players{Online: 2, Max: 20}
 	want := map[string]string{
 		"R3": "サーバは稼働中です。接続先:\n```\n203.0.113.10:25565\n```",
-		"R7": "サーバは稼働中です。接続先:\n```\n203.0.113.10:25565\n```\n（接続中 2/20 人）",
-		"N2": "サーバに接続できるようになりました。接続先:\n```\n203.0.113.10:25565\n```",
+		"N2": "サーバに接続できるようになりました。接続先:\n```\n203.0.113.10:25565\n```\n初めて接続する人、接続元の IP が変わった人、登録から 90 日を過ぎた人は、`/mc join` を実行してください。",
 		"N1": "<@300> がサーバの起動を開始しました。",
 		"N5": "サーバの起動に失敗しました。理由: Essential container in task exited",
 		"N6": "サーバの起動に失敗しました。10 分以内に接続できるようになりませんでした。",
@@ -79,7 +74,6 @@ func TestMessages_WithArguments_EmbedValues(t *testing.T) {
 
 	got := map[string]string{
 		"R3": lifecycle.MsgAlreadyRunning(sampleEndpoint),
-		"R7": lifecycle.MsgStatusRunning(sampleEndpoint, players),
 		"N2": lifecycle.NoticeReady(sampleEndpoint),
 		"N1": lifecycle.NoticeStarting(sampleUserID),
 		"N5": lifecycle.NoticeLaunchFailed(sampleReason),

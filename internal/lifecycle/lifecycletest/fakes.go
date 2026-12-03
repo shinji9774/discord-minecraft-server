@@ -138,6 +138,9 @@ type Runner struct {
 	stopped []string
 	reject  *lifecycle.LaunchRejectedError
 	stopErr error
+	// HealthyAfter の設定。healthyAfter が nil なら SetTask の値のまま返す。
+	healthyAfter *int
+	describes    int
 }
 
 func NewRunner() *Runner {
@@ -163,6 +166,13 @@ func (r *Runner) SetTask(taskARN string, task lifecycle.Task) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.tasks[taskARN] = task
+}
+
+// HealthyAfter は、describes 回の Describe までは Healthy を false、それ以降は true で返すようにする。
+func (r *Runner) HealthyAfter(describes int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.healthyAfter = &describes
 }
 
 // RunCount は受け付けた Run の回数である。
@@ -214,41 +224,11 @@ func (r *Runner) Describe(_ context.Context, taskARN string) (lifecycle.Task, er
 	if !ok {
 		return lifecycle.Task{}, lifecycle.ErrTaskNotFound
 	}
+	if r.healthyAfter != nil {
+		r.describes++
+		task.Healthy = r.describes > *r.healthyAfter
+	}
 	return task, nil
-}
-
-// Probe は Server List Ping の代わりである。既定では接続を受け付けない。
-type Probe struct {
-	mu           sync.Mutex
-	ready        bool
-	failuresLeft int
-	players      lifecycle.Players
-}
-
-func NewProbe() *Probe {
-	return &Probe{}
-}
-
-// ReadyAfter は、failures 回失敗したあと players を返すようにする。
-func (p *Probe) ReadyAfter(failures int, players lifecycle.Players) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.ready = true
-	p.failuresLeft = failures
-	p.players = players
-}
-
-func (p *Probe) Probe(context.Context, string) (lifecycle.Players, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if !p.ready {
-		return lifecycle.Players{}, lifecycle.ErrServerNotReady
-	}
-	if p.failuresLeft > 0 {
-		p.failuresLeft--
-		return lifecycle.Players{}, lifecycle.ErrServerNotReady
-	}
-	return p.players, nil
 }
 
 // Notice は Notifier が受け取った 1 件の通知である。
@@ -330,6 +310,38 @@ func (r *RunRecords) Find(_ context.Context, taskARN string) (worldrecord.Record
 	return *r.rec, true, nil
 }
 
+// Permits は掃除の回数を数える AccessPermits である。
+type Permits struct {
+	mu     sync.Mutex
+	prunes int
+	fail   error
+}
+
+func NewPermits() *Permits {
+	return &Permits{}
+}
+
+// Fail は以降の Prune を err で失敗させる。
+func (p *Permits) Fail(err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fail = err
+}
+
+// PruneCount は受け付けた Prune の回数である（失敗させた呼び出しも数える）。
+func (p *Permits) PruneCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.prunes
+}
+
+func (p *Permits) Prune(context.Context) error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.prunes++
+	return p.fail
+}
+
 // Clock は Sleep で時刻が進む Clock である（実時間は待たない）。
 type Clock struct {
 	mu  sync.Mutex
@@ -365,9 +377,9 @@ func (c *Clock) Advance(d time.Duration) {
 type Env struct {
 	Store    *Store
 	Runner   *Runner
-	Probe    *Probe
 	Notifier *Notifier
 	Records  *RunRecords
+	Permits  *Permits
 	Clock    *Clock
 }
 
@@ -376,9 +388,9 @@ func NewEnv() *Env {
 	return &Env{
 		Store:    NewStore(),
 		Runner:   NewRunner(),
-		Probe:    NewProbe(),
 		Notifier: NewNotifier(),
 		Records:  NewRunRecords(),
+		Permits:  NewPermits(),
 		Clock:    NewClock(Epoch),
 	}
 }
@@ -388,9 +400,9 @@ func (e *Env) Deps() lifecycle.Deps {
 	return lifecycle.Deps{
 		Store:    e.Store,
 		Runner:   e.Runner,
-		Probe:    e.Probe,
 		Notifier: e.Notifier,
 		Records:  e.Records,
+		Permits:  e.Permits,
 		Clock:    e.Clock,
 		Logger:   slog.New(slog.DiscardHandler),
 	}

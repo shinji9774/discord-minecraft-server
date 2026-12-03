@@ -11,9 +11,9 @@ import (
 )
 
 // 条件: /mc の定義を取り出す
-// 内容: 名前が mc で、サブコマンド start・stop・status をこの順に持つ
-func TestDefinition_Always_HasMcWithThreeSubcommands(t *testing.T) {
-	want := commandShape{Name: "mc", Subcommands: []subcommandShape{{Name: "start"}, {Name: "stop"}, {Name: "status"}}}
+// 内容: 名前が mc で、サブコマンド start・stop・status・join をこの順に持つ
+func TestDefinition_Always_HasMcWithFourSubcommands(t *testing.T) {
+	want := commandShape{Name: "mc", Subcommands: []subcommandShape{{Name: "start"}, {Name: "stop"}, {Name: "status"}, {Name: "join"}}}
 
 	def := command.Definition()
 
@@ -39,14 +39,15 @@ func shapeOf(def discord.SlashCommandCreate) commandShape {
 }
 
 // 条件: 登録するコマンドの一覧を JSON にして読み戻す
-// 内容: /mc は権限指定なし、/whitelist は管理者権限（"8"）で add・remove（必須の name、最大 16 文字）・list を持つ
+// 内容: /mc は権限指定なし、/whitelist は管理者権限（"8"）で add（必須の name、最大 16 文字と、必須の Discord ユーザー user）・remove（必須の name）・list を持つ
 func TestDefinitions_Always_RegistersMcOpenAndWhitelistForAdministrators(t *testing.T) {
-	nameOption := []optionShape{{Name: "name", Type: 3, Required: true, MaxLength: 16}}
+	nameOption := optionShape{Name: "name", Type: 3, Required: true, MaxLength: 16}
+	userOption := optionShape{Name: "user", Type: 6, Required: true}
 	want := []commandShape{
-		{Name: "mc", DefaultMemberPermissions: "", Subcommands: []subcommandShape{{Name: "start"}, {Name: "stop"}, {Name: "status"}}},
+		{Name: "mc", DefaultMemberPermissions: "", Subcommands: []subcommandShape{{Name: "start"}, {Name: "stop"}, {Name: "status"}, {Name: "join"}}},
 		{Name: "whitelist", DefaultMemberPermissions: "8", Subcommands: []subcommandShape{
-			{Name: "add", Options: nameOption},
-			{Name: "remove", Options: nameOption},
+			{Name: "add", Options: []optionShape{nameOption, userOption}},
+			{Name: "remove", Options: []optionShape{nameOption}},
 			{Name: "list"},
 		}},
 	}

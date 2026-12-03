@@ -32,6 +32,9 @@ func (s *StartServer) Execute(ctx context.Context, req Request) (Reply, error) {
 	if err != nil {
 		return Reply{}, fmt.Errorf("create state: %w", err)
 	}
+	if err := s.d.Permits.Prune(ctx); err != nil {
+		return s.abandonPrune(ctx, accepted, err)
+	}
 	s.d.Logger.Info("start accepted", "channelId", req.ChannelID, "userId", req.UserID)
 	if err := s.d.Notifier.Notify(ctx, req.ChannelID, NoticeStarting(req.UserID)); err != nil {
 		return s.abandon(ctx, accepted, err)
@@ -91,6 +94,15 @@ func (s *StartServer) abandon(ctx context.Context, accepted Snapshot, notifyErr 
 		return Reply{}, fmt.Errorf("delete state after notify failure: %w", err)
 	}
 	return Reply{Text: MsgCannotPost}, nil
+}
+
+// abandonPrune は、接続許可を掃除できなかったときに起動をやめる。古いルールが残ったまま公開しないため。
+func (s *StartServer) abandonPrune(ctx context.Context, accepted Snapshot, pruneErr error) (Reply, error) {
+	s.d.Logger.Error("failed to prune permits; start abandoned", "error", pruneErr.Error())
+	if err := s.d.Store.Delete(ctx, accepted); err != nil {
+		s.d.Logger.Error("failed to delete state after prune failure", "error", err.Error())
+	}
+	return Reply{Text: MsgFailed}, nil
 }
 
 // replyForLatest は、他の実行が先に起動を始めたときに、読み直した状態を応答する。

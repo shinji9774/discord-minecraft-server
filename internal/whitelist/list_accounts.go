@@ -7,7 +7,7 @@ import (
 	"discord-minecraft-server/internal/lifecycle"
 )
 
-// ListAccounts は正本の名前を、追加した順に返す。
+// ListAccounts は正本のアカウントを、紐づく Discord ユーザーとともに追加した順に返す。
 type ListAccounts struct{ d Deps }
 
 func NewListAccounts(d Deps) *ListAccounts { return &ListAccounts{d: d} }
@@ -20,9 +20,5 @@ func (u *ListAccounts) Execute(ctx context.Context) (lifecycle.Reply, error) {
 	if len(snapshot.List) == 0 {
 		return lifecycle.Reply{Text: MsgListEmpty}, nil
 	}
-	names := make([]string, 0, len(snapshot.List))
-	for _, e := range snapshot.List {
-		names = append(names, e.Name)
-	}
-	return lifecycle.Reply{Text: MsgList(names)}, nil
+	return lifecycle.Reply{Text: MsgList(snapshot.List)}, nil
 }

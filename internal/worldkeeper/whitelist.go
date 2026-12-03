@@ -1,6 +1,10 @@
 package worldkeeper
 
-import "context"
+import (
+	"context"
+
+	"discord-minecraft-server/internal/whitelist"
+)
 
 // WhitelistSync は正本のホワイトリストをサーバへ適用する。起動前に 1 回書き出し、稼働中は定期的に変化を反映する。
 type WhitelistSync struct {
@@ -40,7 +44,12 @@ func (s *WhitelistSync) sync(ctx context.Context, reload bool) {
 	if doc.NotModified || (s.applied && doc.ETag == s.appliedETag) {
 		return
 	}
-	if err := s.deps.WhitelistFile.Write(doc.Data); err != nil {
+	list, err := whitelist.Decode(doc.Data)
+	if err != nil {
+		s.logFailed(StepDecode, err)
+		return
+	}
+	if err := s.deps.WhitelistFile.Write(list.EncodeForServer()); err != nil {
 		s.logFailed(StepWrite, err)
 		return
 	}

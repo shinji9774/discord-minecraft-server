@@ -29,7 +29,7 @@ func (r *Responder) Respond(ctx context.Context, inv command.Invocation, text st
 	if err != nil {
 		return fmt.Errorf("parse application id: %w", err)
 	}
-	_, err = r.rest.UpdateInteractionResponse(applicationID, inv.Token, discord.MessageUpdate{Content: &text}, rest.WithCtx(ctx))
+	_, err = r.rest.UpdateInteractionResponse(applicationID, inv.Token, discord.MessageUpdate{Content: &text, AllowedMentions: &discord.AllowedMentions{Parse: []discord.AllowedMentionType{}}}, rest.WithCtx(ctx))
 	if err != nil {
 		return redactRESTError(err, operationResponse)
 	}

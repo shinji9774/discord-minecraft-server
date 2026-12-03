@@ -16,6 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 
+	"discord-minecraft-server/internal/allowlist"
+	"discord-minecraft-server/internal/allowliststore"
 	"discord-minecraft-server/internal/bottoken"
 	"discord-minecraft-server/internal/discordapi"
 	"discord-minecraft-server/internal/discordmsg"
@@ -24,7 +26,7 @@ import (
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/mojang"
 	"discord-minecraft-server/internal/s3state"
-	"discord-minecraft-server/internal/serverping"
+	"discord-minecraft-server/internal/sgfirewall"
 	"discord-minecraft-server/internal/whitelist"
 	"discord-minecraft-server/internal/whiteliststore"
 	"discord-minecraft-server/internal/worker"
@@ -38,6 +40,7 @@ const (
 	envSubnetIDs             = "MINECRAFT_SUBNET_IDS"
 	envSecurityGroupID       = "MINECRAFT_SECURITY_GROUP_ID"
 	envCapacityProvider      = "CAPACITY_PROVIDER"
+	envJoinBaseURL           = "JOIN_BASE_URL"
 	subnetSeparator          = ","
 	exitCodeStartupFailure   = 1
 )
@@ -52,7 +55,7 @@ func main() {
 
 func run(logger *slog.Logger) error {
 	env, err := envconfig.Require(envBotTokenParameterName, envStateBucketName, envClusterARN, envTaskDefinitionARN,
-		envSubnetIDs, envSecurityGroupID, envCapacityProvider)
+		envSubnetIDs, envSecurityGroupID, envCapacityProvider, envJoinBaseURL)
 	if err != nil {
 		return err
 	}
@@ -68,11 +71,13 @@ func run(logger *slog.Logger) error {
 	discordBaseURL := os.Getenv(discordapi.EnvBaseURL)
 	s3Client := s3.NewFromConfig(awsConfig, s3state.ConfigureClient)
 	stateStore := s3state.New(s3Client, env[envStateBucketName])
+	ec2Client := ec2.NewFromConfig(awsConfig)
+	allowDeps := allowlistDeps(s3Client, env[envStateBucketName], ec2Client, env[envSecurityGroupID], env[envJoinBaseURL], stateStore, logger)
 	deps := lifecycle.Deps{
 		Store:    stateStore,
-		Runner:   fargate.NewRunner(ecs.NewFromConfig(awsConfig), ec2.NewFromConfig(awsConfig), fargateConfig(env)),
-		Probe:    serverping.NewProbe(serverping.ProbeTimeout),
+		Runner:   fargate.NewRunner(ecs.NewFromConfig(awsConfig), ec2Client, fargateConfig(env)),
 		Notifier: discordmsg.NewChannelNotifier(token, discordBaseURL),
+		Permits:  allowlist.NewPrunePermits(allowDeps),
 		Clock:    lifecycle.SystemClock{},
 		Logger:   logger,
 	}
@@ -82,12 +87,27 @@ func run(logger *slog.Logger) error {
 		Status:   stateStore,
 		Logger:   logger,
 	}
-	useCases := worker.NewUseCases(lifecycle.NewStartServer(deps), lifecycle.NewStopServer(deps), lifecycle.NewReportStatus(deps))
+	useCases := worker.NewUseCases(lifecycle.NewStartServer(deps), lifecycle.NewStopServer(deps), lifecycle.NewReportStatus(deps), allowlist.NewIssueLink(allowDeps))
 	maps.Copy(useCases, worker.NewWhitelistUseCases(
 		whitelist.NewAddAccount(whitelistDeps), whitelist.NewRemoveAccount(whitelistDeps), whitelist.NewListAccounts(whitelistDeps)))
 	handler := worker.NewHandler(useCases, discordmsg.NewResponder(discordBaseURL), lifecycle.NewStartupMonitor(deps), logger)
 	lambda.Start(handler.Handle)
 	return nil
+}
+
+func allowlistDeps(s3Client *s3.Client, bucket string, ec2Client *ec2.Client, securityGroupID string, joinBaseURL string,
+	status allowlist.ServerStatus, logger *slog.Logger) allowlist.Deps {
+	return allowlist.Deps{
+		Permits:     allowliststore.NewPermitStore(s3Client, bucket),
+		Tokens:      allowliststore.NewTokenStore(s3Client, bucket),
+		Firewall:    sgfirewall.New(ec2Client, securityGroupID),
+		Links:       whiteliststore.NewStore(s3Client, bucket),
+		Status:      status,
+		Clock:       lifecycle.SystemClock{},
+		TokenSource: allowlist.CryptoTokenSource{},
+		JoinBaseURL: joinBaseURL,
+		Logger:      logger,
+	}
 }
 
 func fargateConfig(env map[string]string) fargate.Config {

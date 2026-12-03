@@ -49,7 +49,8 @@ type ServerStatus interface {
 
 // Request は追加・削除の依頼。
 type Request struct {
-	AccountName string
+	AccountName   string
+	DiscordUserID string
 }
 
 // Deps はユースケースが使うポートの束。

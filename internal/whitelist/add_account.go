@@ -13,6 +13,9 @@ type AddAccount struct{ d Deps }
 func NewAddAccount(d Deps) *AddAccount { return &AddAccount{d: d} }
 
 func (u *AddAccount) Execute(ctx context.Context, req Request) (lifecycle.Reply, error) {
+	if req.DiscordUserID == "" {
+		return lifecycle.Reply{Text: MsgDiscordUserRequired}, nil
+	}
 	if !accountNamePattern.MatchString(req.AccountName) {
 		return lifecycle.Reply{Text: MsgAccountNotFound(req.AccountName)}, nil
 	}
@@ -31,7 +34,7 @@ func (u *AddAccount) Execute(ctx context.Context, req Request) (lifecycle.Reply,
 		if listed, found = l.FindByUUID(profile.UUID); found {
 			return l, false
 		}
-		return l.Added(Entry{UUID: profile.UUID, Name: profile.Name}), true
+		return l.Added(Entry{UUID: profile.UUID, Name: profile.Name, DiscordUserID: req.DiscordUserID}), true
 	})
 	if err != nil {
 		return lifecycle.Reply{}, err
@@ -39,5 +42,5 @@ func (u *AddAccount) Execute(ctx context.Context, req Request) (lifecycle.Reply,
 	if !changed {
 		return lifecycle.Reply{Text: MsgAlreadyListed(listed.Name)}, nil
 	}
-	return lifecycle.Reply{Text: MsgAccountAdded(profile.Name, reflectionNoteNow(ctx, u.d))}, nil
+	return lifecycle.Reply{Text: MsgAccountAdded(profile.Name, req.DiscordUserID, reflectionNoteNow(ctx, u.d))}, nil
 }

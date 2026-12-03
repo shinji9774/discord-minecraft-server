@@ -43,6 +43,11 @@ Resources:
     Properties:
       LogGroupName: !Sub /aws/lambda/${AWS::StackName}-taskstopped
       RetentionInDays: 30
+  JoinLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub /aws/lambda/${AWS::StackName}-join
+      RetentionInDays: 30
   MinecraftLogGroup:
     Type: AWS::Logs::LogGroup
     Properties:
@@ -67,6 +72,12 @@ Resources:
             NoncurrentVersionExpiration:
               NoncurrentDays: 7
             ExpiredObjectDeleteMarker: true
+          - Id: ExpireJoinTokens
+            Status: Enabled
+            Prefix: allowlist/tokens/
+            ExpirationInDays: 1
+            NoncurrentVersionExpiration:
+              NoncurrentDays: 1
 
   # ---- ネットワーク（NAT・固定 IP・ロードバランサは作らない） ----
   # VPC・IGW・ルートテーブルは共有ネットワーク（aws-network-base）のものを使い、サブネットと SG だけを持つ
@@ -109,11 +120,6 @@ Resources:
       GroupDescription: Minecraft game port only
       VpcId:
         Fn::ImportValue: !Sub "${NetworkStackName}-VpcId"
-      SecurityGroupIngress:
-        - IpProtocol: tcp
-          FromPort: 25565
-          ToPort: 25565
-          CidrIp: 0.0.0.0/0
       SecurityGroupEgress:
         - IpProtocol: "-1"
           CidrIp: 0.0.0.0/0
@@ -189,6 +195,14 @@ Resources:
           Image: !Ref MinecraftImageUri
           Essential: true
           StopTimeout: 120
+          # StartPeriod + Interval x Retries = 300 + 30 x 10 = 600 秒 >= StartTimeout（600 秒、internal/lifecycle/constants.go）
+          # 起動の時間切れより前に UNHEALTHY にならないための不変条件
+          HealthCheck:
+            Command: ["CMD", "mc-monitor", "status", "--host", "localhost", "--port", "25565"]
+            Interval: 30
+            Timeout: 5
+            Retries: 10
+            StartPeriod: 300
           PortMappings:
             - ContainerPort: 25565
               Protocol: tcp
@@ -232,6 +246,44 @@ Resources:
               - Effect: Allow
                 Action: lambda:InvokeFunction
                 Resource: !GetAtt WorkerFunction.Arn
+  JoinRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: join
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !GetAtt JoinLogGroup.Arn
+              - Effect: Allow
+                Action: s3:GetObject
+                Resource: !Sub ${StateBucket.Arn}/server/state.json
+              - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub ${StateBucket.Arn}/allowlist/permits.json
+                  - !Sub ${StateBucket.Arn}/allowlist/tokens/*
+              - Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt StateBucket.Arn
+              - Effect: Allow
+                Action:
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupIngress
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${MinecraftSecurityGroup.GroupId}
   WorkerRole:
     Type: AWS::IAM::Role
     Properties:
@@ -264,6 +316,14 @@ Resources:
                   - s3:PutObject
                 Resource: !Sub ${StateBucket.Arn}/whitelist/whitelist.json
               - Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource: !Sub ${StateBucket.Arn}/allowlist/permits.json
+              - Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub ${StateBucket.Arn}/allowlist/tokens/*
+              - Effect: Allow
                 Action: s3:ListBucket
                 Resource: !GetAtt StateBucket.Arn
               - Effect: Allow
@@ -279,6 +339,14 @@ Resources:
                 Resource: !Sub arn:${AWS::Partition}:ecs:${AWS::Region}:${AWS::AccountId}:task/${MinecraftCluster}/*
               - Effect: Allow
                 Action: ec2:DescribeNetworkInterfaces
+                Resource: "*"
+              - Effect: Allow
+                Action:
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:RevokeSecurityGroupIngress
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${MinecraftSecurityGroup.GroupId}
+              - Effect: Allow
+                Action: ec2:DescribeSecurityGroupRules
                 Resource: "*"
               - Effect: Allow
                 Action: iam:PassRole
@@ -368,6 +436,25 @@ Resources:
           MINECRAFT_SUBNET_IDS: !Join [",", [!Ref SubnetA, !Ref SubnetB]]
           MINECRAFT_SECURITY_GROUP_ID: !Ref MinecraftSecurityGroup
           CAPACITY_PROVIDER: !Ref CapacityProvider
+          JOIN_BASE_URL: !GetAtt JoinApi.ApiEndpoint
+  JoinFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: JoinLogGroup
+    Properties:
+      FunctionName: !Sub ${AWS::StackName}-join
+      PackageType: Image
+      Code:
+        ImageUri: !Ref ImageUri
+      ImageConfig:
+        EntryPoint: ["/join"]
+      Architectures: [x86_64]
+      Role: !GetAtt JoinRole.Arn
+      Timeout: 10
+      MemorySize: 256
+      Environment:
+        Variables:
+          STATE_BUCKET_NAME: !Ref StateBucket
+          MINECRAFT_SECURITY_GROUP_ID: !Ref MinecraftSecurityGroup
   WorkerEventInvokeConfig:
     Type: AWS::Lambda::EventInvokeConfig
     Properties:
@@ -435,6 +522,49 @@ Resources:
       Action: lambda:InvokeFunction
       Principal: "*"
       InvokedViaFunctionUrl: true
+
+  # ---- 登録ページ（HTTP API → join） ----
+  JoinApi:
+    Type: AWS::ApiGatewayV2::Api
+    Properties:
+      Name: !Sub ${AWS::StackName}-join
+      ProtocolType: HTTP
+      IpAddressType: ipv4
+  JoinIntegration:
+    Type: AWS::ApiGatewayV2::Integration
+    Properties:
+      ApiId: !Ref JoinApi
+      IntegrationType: AWS_PROXY
+      IntegrationUri: !GetAtt JoinFunction.Arn
+      PayloadFormatVersion: "2.0"
+  JoinGetRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoinApi
+      RouteKey: GET /join/{token}
+      Target: !Sub integrations/${JoinIntegration}
+  JoinPostRoute:
+    Type: AWS::ApiGatewayV2::Route
+    Properties:
+      ApiId: !Ref JoinApi
+      RouteKey: POST /join/{token}
+      Target: !Sub integrations/${JoinIntegration}
+  JoinStage:
+    Type: AWS::ApiGatewayV2::Stage
+    Properties:
+      ApiId: !Ref JoinApi
+      StageName: $default
+      AutoDeploy: true
+      DefaultRouteSettings:
+        ThrottlingBurstLimit: 10
+        ThrottlingRateLimit: 5
+  JoinApiInvokePermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref JoinFunction
+      Action: lambda:InvokeFunction
+      Principal: apigateway.amazonaws.com
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${JoinApi}/*/*/join/{token}
 
 Outputs:
   FunctionUrl:

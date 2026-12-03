@@ -3,13 +3,14 @@ package worker
 import (
 	"context"
 
+	"discord-minecraft-server/internal/allowlist"
 	"discord-minecraft-server/internal/command"
 	"discord-minecraft-server/internal/lifecycle"
 	"discord-minecraft-server/internal/whitelist"
 )
 
 // NewUseCases は /mc のサブコマンドとユースケースの対応を作る。
-func NewUseCases(start *lifecycle.StartServer, stop *lifecycle.StopServer, status *lifecycle.ReportStatus) map[command.Route]UseCase {
+func NewUseCases(start *lifecycle.StartServer, stop *lifecycle.StopServer, status *lifecycle.ReportStatus, join *allowlist.IssueLink) map[command.Route]UseCase {
 	return map[command.Route]UseCase{
 		{Command: command.CommandName, Subcommand: command.SubcommandStart}: func(ctx context.Context, inv command.Invocation) (lifecycle.Reply, error) {
 			return start.Execute(ctx, requestOf(inv))
@@ -19,6 +20,9 @@ func NewUseCases(start *lifecycle.StartServer, stop *lifecycle.StopServer, statu
 		},
 		{Command: command.CommandName, Subcommand: command.SubcommandStatus}: func(ctx context.Context, _ command.Invocation) (lifecycle.Reply, error) {
 			return status.Execute(ctx)
+		},
+		{Command: command.CommandName, Subcommand: command.SubcommandJoin}: func(ctx context.Context, inv command.Invocation) (lifecycle.Reply, error) {
+			return join.Execute(ctx, allowlist.IssueRequest{DiscordUserID: inv.UserID})
 		},
 	}
 }
@@ -43,5 +47,5 @@ func requestOf(inv command.Invocation) lifecycle.Request {
 }
 
 func whitelistRequestOf(inv command.Invocation) whitelist.Request {
-	return whitelist.Request{AccountName: inv.Options[command.OptionAccountName]}
+	return whitelist.Request{AccountName: inv.Options[command.OptionAccountName], DiscordUserID: inv.Options[command.OptionDiscordUser]}
 }

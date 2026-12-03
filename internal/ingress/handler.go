@@ -24,6 +24,7 @@ const (
 	interactionTypeCommand = 2
 	optionTypeSubCommand   = 1
 	optionTypeString       = 3
+	optionTypeUser         = 6
 
 	responseTypePong            = 1
 	responseTypeChannelMessage  = 4
@@ -125,7 +126,7 @@ func toInvocation(in interaction) command.Invocation {
 	return command.Invocation{
 		Command:       in.Data.Name,
 		Subcommand:    subcommandOf(in),
-		Options:       stringOptionsOf(in),
+		Options:       optionValuesOf(in),
 		ApplicationID: in.ApplicationID,
 		Token:         in.Token,
 		ChannelID:     in.ChannelID,
@@ -147,12 +148,12 @@ func firstSubcommand(in interaction) interactionOption {
 	return interactionOption{}
 }
 
-// stringOptionsOf は最初のサブコマンドの文字列オプションを集める。無ければ nil を返す。
-func stringOptionsOf(in interaction) map[string]string {
+// optionValuesOf は最初のサブコマンドの文字列型とユーザー型のオプションを集める。無ければ nil を返す。
+func optionValuesOf(in interaction) map[string]string {
 	var options map[string]string
 	for _, opt := range firstSubcommand(in).Options {
 		var value string
-		if opt.Type != optionTypeString || json.Unmarshal(opt.Value, &value) != nil {
+		if !isValueOption(opt) || json.Unmarshal(opt.Value, &value) != nil {
 			continue
 		}
 		if options == nil {
@@ -161,6 +162,10 @@ func stringOptionsOf(in interaction) map[string]string {
 		options[opt.Name] = value
 	}
 	return options
+}
+
+func isValueOption(opt interactionOption) bool {
+	return opt.Type == optionTypeString || opt.Type == optionTypeUser
 }
 
 // userIDOf は、サーバ内では member.user、DM では user から実行者を取り出す。

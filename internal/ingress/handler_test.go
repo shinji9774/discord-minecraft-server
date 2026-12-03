@@ -156,6 +156,34 @@ func TestHandle_WhitelistAddCommand_InvokesWorkerWithCommandAndOptions(t *testin
 	}
 }
 
+// 条件: 正しい署名の /whitelist add name:Steve user:（ユーザー型）を受ける
+// 内容: 文字列オプションとユーザー型オプション（ユーザー ID）の両方を worker に渡す
+func TestHandle_WhitelistAddWithUser_InvokesWorkerWithUserOption(t *testing.T) {
+	pub, priv := newKeys(t)
+	invoker := &recordingInvoker{}
+	handler := newHandler(pub, invoker)
+	body := commandBodyWithData(`{"name":"whitelist","options":[{"name":"add","type":1,"options":[{"name":"name","type":3,"value":"Steve"},{"name":"user","type":6,"value":"123456789012345678"}]}]}`)
+
+	resp, err := handler.Handle(context.Background(), signedRequest(priv, body))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ingressFacts{Status: resp.StatusCode, Body: resp.Body, Invocations: invoker.invocations(t)}
+	want := ingressFacts{
+		Status: http.StatusOK,
+		Body:   `{"type":5,"data":{"flags":64}}`,
+		Invocations: []command.Invocation{{
+			Command: command.WhitelistCommandName, Subcommand: command.SubcommandAdd,
+			Options:       map[string]string{"name": "Steve", "user": "123456789012345678"},
+			ApplicationID: applicationID, Token: token, ChannelID: channelID, GuildID: guildID, UserID: userID,
+		}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
 // 条件: 別の鍵で署名された要求を受ける
 // 内容: 401 を返し、worker を呼ばない
 func TestHandle_WrongSignature_RejectsWithoutInvoking(t *testing.T) {

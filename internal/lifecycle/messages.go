@@ -16,6 +16,9 @@ const (
 	japanStandardTimeOffsetSec = 9 * 60 * 60
 )
 
+// N2 に添える、/mc join の案内。
+const noticeJoinGuide = "\n初めて接続する人、接続元の IP が変わった人、登録から 90 日を過ぎた人は、`/mc join` を実行してください。"
+
 var japanStandardTime = time.FixedZone(japanStandardTimeName, japanStandardTimeOffsetSec)
 
 // 実行者だけに見える応答（設計書の R1〜R8）。
@@ -39,16 +42,6 @@ func MsgAlreadyRunning(endpoint string) string {
 	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```", endpoint)
 }
 
-// R7（稼働中）
-func MsgStatusRunning(endpoint string, players Players) string {
-	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```\n（接続中 %d/%d 人）", endpoint, players.Online, players.Max)
-}
-
-// R7（稼働中。人数を取得できなかった）
-func MsgStatusRunningUnknownPlayers(endpoint string) string {
-	return fmt.Sprintf("サーバは稼働中です。接続先:\n```\n%s\n```\n（接続中の人数は取得できませんでした）", endpoint)
-}
-
 // チャンネルの全員に見える通知（設計書の N1〜N9）。
 // 実行者の表記 <@id> は名前として表示される。通知側でメンションを無効にするので、呼び出しは飛ばない。
 
@@ -59,7 +52,7 @@ func NoticeStarting(userID string) string {
 
 // N2
 func NoticeReady(endpoint string) string {
-	return fmt.Sprintf("サーバに接続できるようになりました。接続先:\n```\n%s\n```", endpoint)
+	return fmt.Sprintf("サーバに接続できるようになりました。接続先:\n```\n%s\n```%s", endpoint, noticeJoinGuide)
 }
 
 // N3

@@ -14,8 +14,6 @@ var (
 	ErrStateConflict = errors.New("state was changed by another execution")
 	// ErrTaskNotFound は、タスクが ECS に見つからないことを表す。
 	ErrTaskNotFound = errors.New("task not found")
-	// ErrServerNotReady は、サーバがまだ接続を受け付けていないことを表す。
-	ErrServerNotReady = errors.New("server is not accepting connections")
 	// ErrTaskNotRecorded は、状態にまだ TaskARN が記録されていないことを表す（停止イベントの再試行に任せる）。
 	ErrTaskNotRecorded = errors.New("task ARN is not recorded yet")
 )
@@ -55,14 +53,8 @@ type Task struct {
 	Stopped   bool // lastStatus が STOPPED
 	StoppedAt time.Time
 	PublicIP  string // まだ割り当てられていなければ空
+	Healthy   bool   // コンテナのヘルスチェックが HEALTHY
 }
-
-type ServerProbe interface {
-	// 接続を受け付けていなければ ErrServerNotReady。
-	Probe(ctx context.Context, endpoint string) (Players, error)
-}
-
-type Players struct{ Online, Max int }
 
 type Notifier interface {
 	Notify(ctx context.Context, channelID string, text string) error
@@ -71,6 +63,12 @@ type Notifier interface {
 type RunRecords interface {
 	// Find は taskARN のタスクの稼働記録を返す。無ければ found=false。
 	Find(ctx context.Context, taskARN string) (rec worldrecord.Record, found bool, err error)
+}
+
+// AccessPermits は接続許可を管理する。
+type AccessPermits interface {
+	// Prune は期限切れと紐づけのない接続許可を除き、Security Group のルールを記録に合わせる。
+	Prune(ctx context.Context) error
 }
 
 // Clock は時刻の取得と待機を抽象化する（テストで 10 分を待たないため）。
@@ -84,9 +82,9 @@ type Clock interface {
 type Deps struct {
 	Store    StateStore
 	Runner   TaskRunner
-	Probe    ServerProbe
 	Notifier Notifier
 	Records  RunRecords
+	Permits  AccessPermits
 	Clock    Clock
 	Logger   *slog.Logger
 }

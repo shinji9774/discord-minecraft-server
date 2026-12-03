@@ -27,7 +27,7 @@ func TestAddAccountExecute_NewAccount_RepliesNoteForServerStatus(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newEnv()
-			e.Profiles.Add(whitelist.Profile(steve))
+			e.Profiles.Add(steveProfile)
 			if tc.status != "" {
 				e.seedStatus(tc.status)
 			}
@@ -35,8 +35,8 @@ func TestAddAccountExecute_NewAccount_RepliesNoteForServerStatus(t *testing.T) {
 			reply := executeAdd(t, e, "steve")
 
 			assertOutcome(t, e.outcome(reply), outcome{
-				Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", tc.note)},
-				Stored:  whitelist.List{steve},
+				Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", steveDiscordUserID, tc.note)},
+				Stored:  whitelist.List{steveLinked},
 				Lookups: []string{"steve"},
 			})
 		})
@@ -47,14 +47,14 @@ func TestAddAccountExecute_NewAccount_RepliesNoteForServerStatus(t *testing.T) {
 // 内容: 追加はして、稼働中と停止中の両方の反映時期を応答する
 func TestAddAccountExecute_StatusUnreadable_AddsAndRepliesBothTimings(t *testing.T) {
 	e := newEnv()
-	e.Profiles.Add(whitelist.Profile(steve))
+	e.Profiles.Add(steveProfile)
 	e.Status.FailLoad(errors.New("state unavailable"))
 
 	reply := executeAdd(t, e, "steve")
 
 	assertOutcome(t, e.outcome(reply), outcome{
-		Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", whitelist.NoteStatusUnknown)},
-		Stored:  whitelist.List{steve},
+		Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", steveDiscordUserID, whitelist.NoteStatusUnknown)},
+		Stored:  whitelist.List{steveLinked},
 		Lookups: []string{"steve"},
 	})
 }
@@ -95,14 +95,14 @@ func TestAddAccountExecute_MalformedName_RepliesNotFoundWithoutLookup(t *testing
 // 内容: 既に登録されていると、保存してある名前で応答し、正本は変えない
 func TestAddAccountExecute_ListedUnderOtherCase_RepliesAlreadyListed(t *testing.T) {
 	e := newEnv()
-	e.Store.Seed(whitelist.List{steve})
-	e.Profiles.Add(whitelist.Profile(steve))
+	e.Store.Seed(whitelist.List{steveLinked})
+	e.Profiles.Add(steveProfile)
 
 	reply := executeAdd(t, e, "STEVE")
 
 	assertOutcome(t, e.outcome(reply), outcome{
 		Reply:   lifecycle.Reply{Text: whitelist.MsgAlreadyListed("Steve")},
-		Stored:  whitelist.List{steve},
+		Stored:  whitelist.List{steveLinked},
 		Lookups: []string{"STEVE"},
 	})
 }
@@ -126,14 +126,14 @@ func TestAddAccountExecute_LookupFails_RepliesUnavailableWithoutChange(t *testin
 // 内容: 読み直してやり直し、両方のアカウントが残る
 func TestAddAccountExecute_ConcurrentAddBeforeSave_KeepsBothAccounts(t *testing.T) {
 	e := newEnv()
-	e.Profiles.Add(whitelist.Profile(steve))
+	e.Profiles.Add(steveProfile)
 	e.Store.ConcurrentChangeBeforeSave(adding(alex))
 
 	reply := executeAdd(t, e, "steve")
 
 	assertOutcome(t, e.outcome(reply), outcome{
-		Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", whitelist.NoteOnNextStart)},
-		Stored:  whitelist.List{alex, steve},
+		Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Steve", steveDiscordUserID, whitelist.NoteOnNextStart)},
+		Stored:  whitelist.List{alex, steveLinked},
 		Lookups: []string{"steve"},
 	})
 }
@@ -142,7 +142,7 @@ func TestAddAccountExecute_ConcurrentAddBeforeSave_KeepsBothAccounts(t *testing.
 // 内容: 諦めて ErrConflict を返し、自分のアカウントは加えない
 func TestAddAccountExecute_ConflictsEveryAttempt_ReturnsConflictError(t *testing.T) {
 	e := newEnv()
-	e.Profiles.Add(whitelist.Profile(steve))
+	e.Profiles.Add(steveProfile)
 	others := []whitelist.Entry{
 		{UUID: "00000000-0000-0000-0000-000000000001", Name: "Other1"},
 		{UUID: "00000000-0000-0000-0000-000000000002", Name: "Other2"},
@@ -154,7 +154,7 @@ func TestAddAccountExecute_ConflictsEveryAttempt_ReturnsConflictError(t *testing
 	}
 	e.Store.ConcurrentChangeBeforeSave(changes...)
 
-	_, err := whitelist.NewAddAccount(e.deps()).Execute(context.Background(), whitelist.Request{AccountName: "steve"})
+	_, err := whitelist.NewAddAccount(e.deps()).Execute(context.Background(), whitelist.Request{AccountName: "steve", DiscordUserID: steveDiscordUserID})
 
 	if !errors.Is(err, whitelist.ErrConflict) {
 		t.Errorf("err = %v, want ErrConflict", err)
@@ -163,4 +163,53 @@ func TestAddAccountExecute_ConflictsEveryAttempt_ReturnsConflictError(t *testing
 	if got := e.Store.List(); !reflect.DeepEqual(got, want) {
 		t.Errorf("stored = %v, want %v", got, want)
 	}
+}
+
+// 条件: 既に Discord ユーザー 111 に紐づいて登録済みのアカウントを、別の Discord ユーザー 222 を指定して追加する
+// 内容: 紐づけは変えず、remove してから add し直す方法を案内する
+func TestAddAccountExecute_AlreadyListed_KeepsLinkAndRepliesHowToRelink(t *testing.T) {
+	e := newEnv()
+	linkedTo111 := whitelist.Entry{UUID: steve.UUID, Name: steve.Name, DiscordUserID: "111"}
+	e.Store.Seed(whitelist.List{linkedTo111})
+	e.Profiles.Add(steveProfile)
+
+	reply := executeAddFor(t, e, "Steve", "222")
+
+	assertOutcome(t, e.outcome(reply), outcome{
+		Reply:   lifecycle.Reply{Text: whitelist.MsgAlreadyListed("Steve")},
+		Stored:  whitelist.List{linkedTo111},
+		Lookups: []string{"Steve"},
+	})
+}
+
+// 条件: Discord ユーザーを指定せずにアカウントを追加する
+// 内容: 指定が必要だと応答し、Mojang に問い合わせず、正本も書かない
+func TestAddAccountExecute_WithoutDiscordUser_RepliesRequiredAndWritesNothing(t *testing.T) {
+	e := newEnv()
+	e.Profiles.Add(steveProfile)
+
+	reply := executeAddFor(t, e, "Steve", "")
+
+	assertOutcome(t, e.outcome(reply), outcome{
+		Reply:   lifecycle.Reply{Text: whitelist.MsgDiscordUserRequired},
+		Stored:  whitelist.List{},
+		Lookups: []string{},
+	})
+}
+
+// 条件: 同じ Discord ユーザー 123 に、2 つのアカウントを続けて追加する
+// 内容: 2 件とも 123 に紐づいて保存される
+func TestAddAccountExecute_SecondAccountForSameUser_StoresBoth(t *testing.T) {
+	e := newEnv()
+	e.Profiles.Add(steveProfile)
+	e.Profiles.Add(whitelist.Profile{UUID: alex.UUID, Name: alex.Name})
+	executeAddFor(t, e, "Steve", "123")
+
+	reply := executeAddFor(t, e, "Alex", "123")
+
+	assertOutcome(t, e.outcome(reply), outcome{
+		Reply:   lifecycle.Reply{Text: whitelist.MsgAccountAdded("Alex", "123", whitelist.NoteOnNextStart)},
+		Stored:  whitelist.List{steveLinked, {UUID: alex.UUID, Name: alex.Name, DiscordUserID: "123"}},
+		Lookups: []string{"Steve", "Alex"},
+	})
 }

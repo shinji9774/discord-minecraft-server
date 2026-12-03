@@ -140,6 +140,7 @@ func toTask(t types.Task) lifecycle.Task {
 		Stopping:  aws.ToString(t.DesiredStatus) == statusStopped,
 		Stopped:   aws.ToString(t.LastStatus) == statusStopped,
 		StoppedAt: aws.ToTime(t.StoppedAt).UTC(),
+		Healthy:   t.HealthStatus == types.HealthStatusHealthy,
 	}
 }
 

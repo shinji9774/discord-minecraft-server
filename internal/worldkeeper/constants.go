@@ -23,6 +23,7 @@ const (
 
 const (
 	StepFetch  = "fetch"
+	StepDecode = "decode"
 	StepWrite  = "write"
 	StepReload = "reload"
 )

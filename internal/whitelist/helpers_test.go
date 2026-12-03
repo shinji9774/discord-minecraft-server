@@ -64,9 +64,15 @@ func assertOutcome(t *testing.T, got, want outcome) {
 	}
 }
 
+// executeAdd は Discord ユーザー steveDiscordUserID に紐づけて name を追加する。
 func executeAdd(t *testing.T, e *env, name string) lifecycle.Reply {
 	t.Helper()
-	reply, err := whitelist.NewAddAccount(e.deps()).Execute(context.Background(), whitelist.Request{AccountName: name})
+	return executeAddFor(t, e, name, steveDiscordUserID)
+}
+
+func executeAddFor(t *testing.T, e *env, name, discordUserID string) lifecycle.Reply {
+	t.Helper()
+	reply, err := whitelist.NewAddAccount(e.deps()).Execute(context.Background(), whitelist.Request{AccountName: name, DiscordUserID: discordUserID})
 	if err != nil {
 		t.Fatal(err)
 	}

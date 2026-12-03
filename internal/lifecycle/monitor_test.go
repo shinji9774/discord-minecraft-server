@@ -15,13 +15,13 @@ func monitor(t *testing.T, env *lifecycletest.Env, started lifecycle.Snapshot) {
 	}
 }
 
-// 条件: 起動中のサーバが、2 回の確認では応答せず、3 回目で応答する
+// 条件: 起動中のタスクが、2 回の確認ではヘルスチェックに通らず、3 回目で通る
 // 内容: 稼働中（接続先つき）になり、通知チャンネルへ N2 を 1 回送る
 func TestWaitUntilReady_ReadyAfterRetries_MarksRunningAndNotifiesOnce(t *testing.T) {
 	env := lifecycletest.NewEnv()
 	started := seed(env, startingState())
-	const failuresBeforeReady = 2
-	env.Probe.ReadyAfter(failuresBeforeReady, lifecycle.Players{Online: 0, Max: 20})
+	const unhealthyDescribes = 2
+	env.Runner.HealthyAfter(unhealthyDescribes)
 
 	monitor(t, env, started)
 
@@ -31,7 +31,7 @@ func TestWaitUntilReady_ReadyAfterRetries_MarksRunningAndNotifiesOnce(t *testing
 	})
 }
 
-// 条件: StartTimeout を過ぎても接続を受け付けない
+// 条件: StartTimeout を過ぎてもヘルスチェックに通らない
 // 内容: 停止処理中（start_timeout）にしてタスクを止める。N6 は停止イベントで送るので、ここでは通知しない
 func TestWaitUntilReady_NeverReady_ExpiresStart(t *testing.T) {
 	env := lifecycletest.NewEnv()
@@ -45,12 +45,12 @@ func TestWaitUntilReady_NeverReady_ExpiresStart(t *testing.T) {
 	})
 }
 
-// 条件: Server List Ping には応答するが、最大人数が 0（まだ準備中）のまま
-// 内容: 接続可能とみなさず、時間切れになる
-func TestWaitUntilReady_MaxPlayersZero_IsNotReady(t *testing.T) {
+// 条件: パブリック IP は割り当てられたが、ヘルスチェックに通らないまま StartTimeout を過ぎる（5.3）
+// 内容: 接続可能とみなさず、従来どおり停止処理中（start_timeout）にしてタスクを止める
+func TestWaitUntilReady_PublicIPButUnhealthy_TimesOutAsBefore(t *testing.T) {
 	env := lifecycletest.NewEnv()
 	started := seed(env, startingState())
-	env.Probe.ReadyAfter(0, lifecycle.Players{Online: 0, Max: 0})
+	env.Runner.SetTask(lifecycletest.TaskARN(1), lifecycle.Task{PublicIP: publicIP, Healthy: false})
 
 	monitor(t, env, started)
 
@@ -66,7 +66,6 @@ func TestWaitUntilReady_TaskStopping_EndsWithoutNotice(t *testing.T) {
 	env := lifecycletest.NewEnv()
 	started := seed(env, startingState())
 	env.Runner.SetTask(lifecycletest.TaskARN(1), lifecycle.Task{Stopping: true, PublicIP: publicIP})
-	env.Probe.ReadyAfter(0, lifecycle.Players{Online: 0, Max: 20})
 
 	monitor(t, env, started)
 

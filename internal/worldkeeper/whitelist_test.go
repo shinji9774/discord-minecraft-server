@@ -124,3 +124,32 @@ func TestWhitelistSyncPoll_InitialFetchFailed_WritesAndReloads(t *testing.T) {
 		File:    whitelistV1,
 	})
 }
+
+// 条件: 公開された正本に Discord ユーザー ID が付いたエントリがある
+// 内容: ファイルには uuid と name だけを書き出す
+func TestWhitelistSyncApplyInitial_LinkedEntries_WritesUUIDAndNameOnly(t *testing.T) {
+	env := worldkeepertest.NewEnv()
+	env.Whitelist.Publish(`[{"uuid":"u1","name":"Steve","discordUserId":"123"}]`)
+	sync := worldkeeper.NewWhitelistSync(env.Deps())
+
+	sync.ApplyInitial(context.Background())
+
+	assertSyncFacts(t, observeSync(env), syncFacts{
+		Journal: []string{journalFileWrite},
+		File:    `[{"uuid":"u1","name":"Steve"}]`,
+	})
+}
+
+// 条件: 初回の適用の後に、読み取れない正本が公開される
+// 内容: ファイルは初回の内容のまま、書き出しも reload も増えない
+func TestWhitelistSyncPoll_UndecodableDocument_KeepsFileAndSkipsReload(t *testing.T) {
+	env := worldkeepertest.NewEnv()
+	env.Whitelist.Publish(whitelistV1)
+	sync := worldkeeper.NewWhitelistSync(env.Deps())
+	sync.ApplyInitial(context.Background())
+	env.Whitelist.Publish(`{`)
+
+	sync.Poll(context.Background())
+
+	assertSyncFacts(t, observeSync(env), syncFacts{Journal: []string{journalFileWrite}, File: whitelistV1})
+}
