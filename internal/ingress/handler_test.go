@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 
 	"discord-minecraft-server/internal/command"
+	"discord-minecraft-server/internal/help"
 	"discord-minecraft-server/internal/ingress"
 )
 
@@ -97,6 +98,24 @@ func commandBodyWithData(data string) string {
 	return `{"type":2,"application_id":"` + applicationID + `","token":"` + token +
 		`","channel_id":"` + channelID + `","guild_id":"` + guildID +
 		`","member":{"user":{"id":"` + userID + `"}},"data":` + data + `}`
+}
+
+// ephemeralMessageBody は実行者だけに見える通常メッセージ応答（type 4、flags 64）の JSON を作る。
+func ephemeralMessageBody(t *testing.T, content string) string {
+	t.Helper()
+	// map は鍵順が変わるため、応答と同じ並びになる struct で組み立てる
+	type data struct {
+		Content string `json:"content"`
+		Flags   int    `json:"flags"`
+	}
+	body, err := json.Marshal(struct {
+		Type int  `json:"type"`
+		Data data `json:"data"`
+	}{Type: 4, Data: data{Content: content, Flags: 64}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body)
 }
 
 func newHandler(pub ed25519.PublicKey, invoker ingress.WorkerInvoker) *ingress.Handler {
@@ -239,6 +258,25 @@ func TestHandle_WorkerUnavailable_RepliesFailurePrivately(t *testing.T) {
 		Status: http.StatusOK,
 		Body:   `{"type":4,"data":{"content":"処理に失敗しました。時間をおいて、もう一度実行してください。","flags":64}}`,
 	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+}
+
+// 条件: 署名が正しい /help コマンド。worker の呼び出しは失敗する状態
+// 内容: worker を呼ばずに、USAGE.md の本文を本人だけに即答する（type 4、flags 64）
+func TestHandle_HelpCommand_RepliesUsagePrivatelyWithoutInvokingWorker(t *testing.T) {
+	pub, priv := newKeys(t)
+	invoker := &recordingInvoker{err: errors.New("unavailable")}
+	handler := newHandler(pub, invoker)
+
+	resp, err := handler.Handle(context.Background(), signedRequest(priv, commandBodyWithData(`{"name":"`+help.CommandName+`"}`)))
+
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := ingressFacts{Status: resp.StatusCode, Body: resp.Body, Invocations: invoker.invocations(t)}
+	want := ingressFacts{Status: http.StatusOK, Body: ephemeralMessageBody(t, help.Usage)}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got %+v\nwant %+v", got, want)
 	}

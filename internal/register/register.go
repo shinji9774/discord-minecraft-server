@@ -1,4 +1,4 @@
-// Package register は /mc と /whitelist を Discord のグローバルコマンドとして登録する。
+// Package register は /mc、/whitelist、/help を Discord のグローバルコマンドとして登録する。
 package register
 
 import (

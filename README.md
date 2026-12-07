@@ -2,47 +2,9 @@
 
 Discord の `/mc` コマンドで、AWS Fargate 上の Minecraft Java Edition サーバ（バニラ）を起動・停止する Bot です。
 
-- `/mc start` — サーバを起動し、接続できるようになったら接続先をチャンネルに通知します。
-- `/mc stop` — サーバを止めます。接続中のプレイヤーがいれば、ゲーム内で予告してから 30 秒後に止めます。
-- `/mc status` — 状態と、稼働中なら接続先を返します。
-- `/mc join` — 接続元の IP アドレスを登録するリンクを受け取ります。現在の接続許可と有効期限も返します。
-- `/whitelist add <アカウント名> <Discord ユーザー>`・`/whitelist remove <アカウント名>`・`/whitelist list`: サーバに参加できる Minecraft アカウントと、その持ち主の Discord ユーザーを管理します（既定では管理者だけが使えます）。
+停止中は、時間で課金される計算資源・固定 IP・ロードバランサを持ちません。ワールドを保管する S3 バケットは停止中も残り、保管している量に応じて課金されます。
 
-停止中は、時間で課金される計算資源・固定 IP・ロードバランサを持ちません。
-
-## 知っておくこと（制約）
-
-- **停止するとワールドは消えます。** 起動するたびに新しいワールドになります。
-- ホワイトリストが有効です。`/whitelist add` で登録したアカウントだけがログインできます。導入直後は空なので、登録するまで誰もログインできません。
-- ゲームポートには、`/mc join` で登録した IP アドレスからだけ届きます（「接続のしかた」を参照）。
-- 接続許可は全体で 60 件までです。Minecraft サーバの Security Group には、ほかの inbound ルールを手で足さないでください。ルール数の上限に達し、登録やサーバの起動に失敗します。
-- 接続先の IP アドレスは起動のたびに変わります。
-- 既定では Fargate Spot で動くため、AWS の都合で中断されることがあります（「実行基盤の切り替え」を参照）。
-
-## 接続のしかた
-
-初めて接続する前に、次の手順で接続元の IP アドレスを登録します。
-
-1. 管理者に Minecraft のアカウント名を伝え、`/whitelist add <アカウント名> <Discord ユーザー>` で登録してもらいます。
-2. サーバが稼働中のときに `/mc join` を実行します。停止中なら `/mc start` で起動し、起動完了の通知が届いてから実行します。
-3. 返ってきたリンクを、ゲームを遊ぶ端末と同じ回線のブラウザで開き、表示された IP アドレスを確かめて登録します。リンクは 10 分間有効で、1 回だけ使えます。
-4. Minecraft から、起動完了の通知にある接続先へ接続します。
-
-接続許可は登録から 90 日で失効します。失効したら、もう一度 `/mc join` から登録します。
-
-### 登録しても接続できないとき
-
-次の原因が考えられます。サーバが稼働中に `/mc join` を実行すると、現在の接続許可（IP アドレスと有効期限）を確認できます。
-
-- ブラウザとゲームで送信元の IP アドレスが違う（VPN やプロキシを片方だけで使っている、など）。
-- 登録した後に、回線の IP アドレスが変わった。
-- 接続許可が失効した（登録から 90 日）。
-- リンクが失効した（発行から 10 分を過ぎた、または一度使った）。もう一度 `/mc join` でリンクを受け取ります。
-- 管理者による `/whitelist add` の登録がない。このとき `/mc join` は「接続するには管理者による登録が必要です」と返します。
-
-### 同じ IP アドレスを共有する人
-
-接続許可は IP アドレスごとに与えます。同じ IP アドレスを共有する他の人（同じ家庭の回線、携帯回線の共有アドレスなど）の通信もサーバに届きます。ログインは、ホワイトリストが防ぎます。
+使い方は https://shinji9774.github.io/discord-minecraft-server/ を参照してください。
 
 ## 前提
 
@@ -152,7 +114,7 @@ aws cloudformation execute-change-set --region ap-northeast-1 \
 
 ## コマンド登録
 
-`/mc` を Discord に登録します（初回と、コマンドの定義を変えたとき）。SSM から Bot トークンを読んで登録用のイメージに渡します。
+`/mc`、`/whitelist`、`/help` を Discord に登録します（初回と、コマンドの定義を変えたとき）。SSM から Bot トークンを読んで登録用のイメージに渡します。
 
 ```bash
 make image-register register
@@ -175,6 +137,36 @@ Discord サーバの **サーバー設定 → 連携サービス（Integrations�
 
 `/mc join` の機能を導入する前からある登録には、Discord ユーザーが紐づいていません。`/whitelist remove <アカウント名>` で外してから、`/whitelist add <アカウント名> <Discord ユーザー>` で登録し直してください。
 
+## 運用上の注意（管理者）
+
+- ホワイトリストが有効です。`/whitelist add` で登録したアカウントだけがログインできます。導入直後は空なので、登録するまで誰もログインできません。
+- 接続許可は全体で 60 件までです。Minecraft サーバの Security Group には、ほかの inbound ルールを手で足さないでください。ルール数の上限に達し、登録やサーバの起動に失敗します。
+
+## ワールドのリセット（管理者）
+
+保存したワールドを消すと、次の起動で新しいワールドになります。管理者が AWS CLI で行います。消したワールドは元に戻せません。
+
+ホワイトリストと接続許可（`/mc join` の登録）は、同じバケットの `world/` 以外に置いているため消えません。
+
+1. `/mc status` で停止中であることを確かめます。稼働中なら `/mc stop` で止め、停止の通知が届いてから進みます。稼働中のサーバはワールドを保存し続けるため、稼働中には行わないでください。
+2. ワールドを保管している S3 バケットの名前を調べます。`discord-minecraft-server` は GitHub の Variable `APP_STACK_NAME` の値です。別の名前で配備したときは置き換えます。
+
+   ```bash
+   aws cloudformation describe-stack-resource --region ap-northeast-1 \
+     --stack-name discord-minecraft-server --logical-resource-id StateBucket \
+     --query StackResourceDetail.PhysicalResourceId --output text
+   ```
+
+3. バケットの `world/` 以下を消します。`<バケット名>` は、`<` `>` も含めて 2 の出力に置き換えます。
+
+   ```bash
+   aws s3 rm s3://<バケット名>/world/ --recursive
+   ```
+
+   消したオブジェクトが `delete: s3://<バケット名>/world/...` の形で並びます。何も出ないときは、すでに消えているか、バケット名が違います。
+
+4. `/mc start` で起動します。新しいワールドで起動します。
+
 ## 中断の回数の調べ方
 
 Fargate Spot の中断で止まると、Bot は `SpotInterrupted` という語を含む通知を投稿します。Discord サーバの検索で `SpotInterrupted` を検索し、ヒットした件数が中断の回数です（期間は `after:`・`before:` で絞れます）。
@@ -188,10 +180,10 @@ GitHub の Variable `CAPACITY_PROVIDER` を `FARGATE`（オンデマンド）ま
 ## Minecraft の版の上げ方
 
 1. `minecraft/Dockerfile` の `VERSION` を新しい版に変えます。土台のイメージ（`FROM itzg/minecraft-server:<タグ>`）が新しい版に対応していなければ、タグも上げます。`stable`・`latest` は使わないでください。
-2. ローカルで起動試験をします。
+2. ローカルでイメージを作り、起動試験をします。
 
    ```bash
-   make minecraft-test
+   make minecraft-image minecraft-test
    ```
 
 3. PR を作り、CI の起動試験（`minecraft` ジョブ）が通ったらマージします。
@@ -204,7 +196,7 @@ GitHub の Variable `CAPACITY_PROVIDER` を `FARGATE`（オンデマンド）ま
 | `make vet test` | 静的検査と単体テスト |
 | `make it` | イメージを作って結合テスト（fake の AWS と Discord を使う） |
 | `make lint` | CloudFormation テンプレートとワークフローの検査 |
-| `make minecraft-test` | Minecraft イメージの起動試験 |
+| `make minecraft-image minecraft-test` | Minecraft イメージを作り、ワールドの保存と復元、無人時の自動停止を試験 |
 | `make help` | ターゲットの一覧 |
 
 cfn-lint の版は `uv.lock` で固定しています。更新は `uv lock --upgrade-package cfn-lint` で行います。

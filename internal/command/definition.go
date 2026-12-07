@@ -3,6 +3,8 @@ package command
 import (
 	"github.com/disgoorg/disgo/discord"
 	"github.com/disgoorg/omit"
+
+	"discord-minecraft-server/internal/help"
 )
 
 const (
@@ -83,7 +85,7 @@ func discordUserOption() discord.ApplicationCommandOptionUser {
 	}
 }
 
-// Definitions は Discord へ登録するコマンドを、/mc、/whitelist の順に返す。
+// Definitions は Discord へ登録するコマンドを、/mc、/whitelist、/help の順に返す。
 func Definitions() []discord.ApplicationCommandCreate {
-	return []discord.ApplicationCommandCreate{Definition(), WhitelistDefinition()}
+	return []discord.ApplicationCommandCreate{Definition(), WhitelistDefinition(), help.Definition()}
 }

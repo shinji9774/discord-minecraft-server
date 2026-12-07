@@ -13,6 +13,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 
 	"discord-minecraft-server/internal/command"
+	"discord-minecraft-server/internal/help"
 	"discord-minecraft-server/internal/lifecycle"
 )
 
@@ -106,6 +107,12 @@ func (h *Handler) Handle(ctx context.Context, req events.LambdaFunctionURLReques
 }
 
 func (h *Handler) handleCommand(ctx context.Context, in interaction) events.LambdaFunctionURLResponse {
+	if in.Data.Name == help.CommandName {
+		return jsonResponse(interactionResponse{
+			Type: responseTypeChannelMessage,
+			Data: &responseData{Content: help.Usage, Flags: flagEphemeral},
+		})
+	}
 	inv := toInvocation(in)
 	payload, err := json.Marshal(inv)
 	if err == nil {

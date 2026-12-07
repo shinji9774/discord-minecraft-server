@@ -39,8 +39,8 @@ func shapeOf(def discord.SlashCommandCreate) commandShape {
 }
 
 // 条件: 登録するコマンドの一覧を JSON にして読み戻す
-// 内容: /mc は権限指定なし、/whitelist は管理者権限（"8"）で add（必須の name、最大 16 文字と、必須の Discord ユーザー user）・remove（必須の name）・list を持つ
-func TestDefinitions_Always_RegistersMcOpenAndWhitelistForAdministrators(t *testing.T) {
+// 内容: /mc と /help（サブコマンドなし）は権限指定なし、/whitelist は管理者権限（"8"）で add（必須の name、最大 16 文字と、必須の Discord ユーザー user）・remove（必須の name）・list を持つ
+func TestDefinitions_Always_RegistersMcAndHelpOpenAndWhitelistForAdministrators(t *testing.T) {
 	nameOption := optionShape{Name: "name", Type: 3, Required: true, MaxLength: 16}
 	userOption := optionShape{Name: "user", Type: 6, Required: true}
 	want := []commandShape{
@@ -50,6 +50,7 @@ func TestDefinitions_Always_RegistersMcOpenAndWhitelistForAdministrators(t *test
 			{Name: "remove", Options: []optionShape{nameOption}},
 			{Name: "list"},
 		}},
+		{Name: "help", DefaultMemberPermissions: ""},
 	}
 
 	got := registeredShapes(t, command.Definitions())
