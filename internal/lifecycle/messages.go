@@ -23,10 +23,10 @@ var japanStandardTime = time.FixedZone(japanStandardTimeName, japanStandardTimeO
 
 // 実行者だけに見える応答（設計書の R1〜R8）。
 const (
-	MsgStartAccepted          = "サーバの起動を開始しました。接続できるようになったら、このチャンネルに接続先を通知します。"                               // R1
+	MsgStartAccepted          = "受け付けました。接続できるようになったら、このチャンネルに接続先を通知します。"                               // R1
 	MsgAlreadyStarting        = "サーバは起動中です。接続できるようになったら、起動を実行したチャンネルに接続先を通知します。"                              // R2
 	MsgStartWhileStopping     = "サーバは停止処理中です。停止が完了してから、もう一度実行してください。"                                         // R4
-	MsgStopAccepted           = "サーバの停止を開始しました。"                                                              // R5
+	MsgStopAccepted           = "受け付けました。"                                                              // R5
 	MsgAlreadyStopped         = "サーバは既に停止しています。"                                                              // R6
 	MsgAlreadyStopping        = "サーバは既に停止処理中です。"                                                              // R6
 	MsgStopBeforeTaskRecorded = "サーバの起動処理の途中です。数秒待ってから、もう一度実行してください。"                                         // R6 の補足（TaskARN の記録前）
