@@ -11,10 +11,10 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /out/worldkeeper ./c
 # 土台のタグと Minecraft の版は組で上げる。
 # 新しい Minecraft が新しい Java を要求するときは、土台のタグも上げる。
 # 2 段目は RUN を使わない（x86_64 のランナーでそのまま linux/arm64 向けに作るため）。
-FROM itzg/minecraft-server:2026.11.1
+FROM itzg/minecraft-server:2026.12.0
 
 ENV TYPE=VANILLA \
-    VERSION=26.3 \
+    VERSION=26.4 \
     STOP_SERVER_ANNOUNCE_DELAY=30 \
     STOP_DURATION=60 \
     SERVER_RUNNER=/usr/local/bin/worldkeeper \
