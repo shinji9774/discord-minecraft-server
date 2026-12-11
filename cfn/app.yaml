@@ -21,6 +21,11 @@ Parameters:
     AllowedValues:
       - FARGATE_SPOT
       - FARGATE
+  JoinPathSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: ^[0-9a-f]{32}$
+    Description: /mc join のリンクのパスに入れる秘密値。リリースごとに release.yml が生成する
   NetworkStackName:
     Type: String
     Default: aws-network-base
@@ -436,7 +441,7 @@ Resources:
           MINECRAFT_SUBNET_IDS: !Join [",", [!Ref SubnetA, !Ref SubnetB]]
           MINECRAFT_SECURITY_GROUP_ID: !Ref MinecraftSecurityGroup
           CAPACITY_PROVIDER: !Ref CapacityProvider
-          JOIN_BASE_URL: !GetAtt JoinApi.ApiEndpoint
+          JOIN_BASE_URL: !Sub "${JoinApi.ApiEndpoint}/${JoinPathSecret}"
   JoinFunction:
     Type: AWS::Lambda::Function
     DependsOn: JoinLogGroup
@@ -541,13 +546,13 @@ Resources:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref JoinApi
-      RouteKey: GET /join/{token}
+      RouteKey: !Sub "GET /${JoinPathSecret}/join/{token}"
       Target: !Sub integrations/${JoinIntegration}
   JoinPostRoute:
     Type: AWS::ApiGatewayV2::Route
     Properties:
       ApiId: !Ref JoinApi
-      RouteKey: POST /join/{token}
+      RouteKey: !Sub "POST /${JoinPathSecret}/join/{token}"
       Target: !Sub integrations/${JoinIntegration}
   JoinStage:
     Type: AWS::ApiGatewayV2::Stage
@@ -564,7 +569,7 @@ Resources:
       FunctionName: !Ref JoinFunction
       Action: lambda:InvokeFunction
       Principal: apigateway.amazonaws.com
-      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${JoinApi}/*/*/join/{token}
+      SourceArn: !Sub arn:${AWS::Partition}:execute-api:${AWS::Region}:${AWS::AccountId}:${JoinApi}/*/*/${JoinPathSecret}/join/{token}
 
 Outputs:
   FunctionUrl:

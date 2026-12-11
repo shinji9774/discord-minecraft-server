@@ -66,6 +66,15 @@ jobs:
           provenance: false
           sbom: false
 
+      # /mc join のリンクのパスに入れる秘密値。リリースごとに替え、ログには出さない。
+      # step の出力はジョブ間で渡せないので、使う Create change set と同じジョブで作る
+      - name: Generate join path secret
+        id: join-secret
+        run: |
+          value=$(openssl rand -hex 16)
+          echo "::add-mask::$value"
+          echo "value=$value" >> "$GITHUB_OUTPUT"
+
       # change set は作るだけで実行しない。失敗した change set は原因確認のため残す
       - name: Create change set
         id: changeset
@@ -74,7 +83,7 @@ jobs:
           name: ${{ vars.APP_STACK_NAME }}
           template: cfn/app.yaml
           capabilities: CAPABILITY_IAM
-          parameter-overrides: ImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.LAMBDA_IMAGE_NAME }}:${{ github.ref_name }},MinecraftImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.MINECRAFT_IMAGE_NAME }}:${{ github.ref_name }},DiscordPublicKey=${{ secrets.DISCORD_PUBLIC_KEY }},CapacityProvider=${{ vars.CAPACITY_PROVIDER || 'FARGATE_SPOT' }}
+          parameter-overrides: ImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.LAMBDA_IMAGE_NAME }}:${{ github.ref_name }},MinecraftImageUri=${{ steps.login-ecr.outputs.registry }}/${{ vars.MINECRAFT_IMAGE_NAME }}:${{ github.ref_name }},DiscordPublicKey=${{ secrets.DISCORD_PUBLIC_KEY }},CapacityProvider=${{ vars.CAPACITY_PROVIDER || 'FARGATE_SPOT' }},JoinPathSecret=${{ steps.join-secret.outputs.value }}
           no-execute-changeset: true
           no-delete-failed-changeset: true
           change-set-name: ${{ steps.tag.outputs.changeset_name }}

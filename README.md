@@ -88,6 +88,8 @@ aws cloudformation execute-change-set --region ap-northeast-1 \
   --stack-name discord-minecraft-server --change-set-name release-v1-0-0
 ```
 
+`/mc join` のリンクのパスには、リリースごとに `release.yml` が生成する乱数（CFN パラメータ `JoinPathSecret`）が入ります。変更セットを実行すると、それまでのリンクの URL は無効になります（発行済みで未使用のリンクも含みます）。変更セットを手動で作り直すときに URL を変えたくなければ、`JoinPathSecret` には既存の値を使うことを選んでください。
+
 ### 5. Interactions Endpoint URL を設定する（初回だけ）
 
 スタックの Output `FunctionUrl` を、Developer Portal の **General Information** の **Interactions Endpoint URL** に貼って保存します。Discord が署名つきの確認リクエストを送り、Bot が応答できれば保存できます。
