@@ -218,6 +218,9 @@ Resources:
               Value: 3G
             - Name: ONLINE_MODE
               Value: "TRUE"
+            - Name: RCON_CMDS_STARTUP
+              Value: |-
+                gamerule keep_inventory true
             - Name: WORLD_BUCKET_NAME
               Value: !Ref StateBucket
           LogConfiguration:
