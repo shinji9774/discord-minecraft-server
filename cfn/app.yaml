@@ -218,6 +218,8 @@ Resources:
               Value: 3G
             - Name: ONLINE_MODE
               Value: "TRUE"
+            - Name: MOTD
+              Value: Discord Minecraft Server
             - Name: RCON_CMDS_STARTUP
               Value: |-
                 gamerule keep_inventory true
