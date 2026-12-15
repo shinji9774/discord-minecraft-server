@@ -70,6 +70,7 @@ func newKeeper(logger *slog.Logger) (*worldkeeper.Keeper, error) {
 		Whitelist:      whiteliststore.NewSource(client, bucket),
 		WhitelistFile:  worldkeeper.NewOSWhitelistFile(worldkeeper.WhitelistPath),
 		WhitelistClock: clock,
+		SeedClock:      clock,
 	}
 	return worldkeeper.NewKeeper(deps, taskARN), nil
 }

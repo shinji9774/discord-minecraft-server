@@ -46,7 +46,9 @@ func (k *Keeper) Run(ctx context.Context, terminate <-chan struct{}, args []stri
 	saver := NewPeriodicSaver(k.deps, k.taskARN, savedAt)
 	stopSaver := runInBackground(ctx, saver.Loop)
 	stopWhitelist := runInBackground(ctx, k.whitelist.Loop)
+	stopSeed := runInBackground(ctx, NewSeedReporter(k.deps).Loop)
 	stopBackground := func() {
+		stopSeed()
 		stopWhitelist()
 		stopSaver()
 	}

@@ -24,6 +24,7 @@ const (
 	journalConsoleSaveAllFlush    = "console:save-all-flush"
 	journalConsoleSaveOn          = "console:save-on"
 	journalConsoleWhitelistReload = "console:whitelist-reload"
+	journalConsoleSeed            = "console:seed"
 	journalWhitelistFileWrite     = "whitelist-file:write"
 
 	journalConsoleSaveOnCanceled = "console:save-on:canceled"
@@ -83,6 +84,7 @@ type Env struct {
 	Whitelist      *WhitelistSource
 	WhitelistFile  *WhitelistFile
 	WhitelistClock *Clock
+	SeedClock      *Clock
 
 	journal *journal
 }
@@ -104,6 +106,7 @@ func NewEnv() *Env {
 		Whitelist:      &WhitelistSource{},
 		WhitelistFile:  &WhitelistFile{journal: j},
 		WhitelistClock: NewClock(epoch),
+		SeedClock:      NewClock(epoch),
 	}
 }
 
@@ -117,6 +120,7 @@ func (e *Env) Deps() worldkeeper.Deps {
 		Whitelist:      e.Whitelist,
 		WhitelistFile:  e.WhitelistFile,
 		WhitelistClock: e.WhitelistClock,
+		SeedClock:      e.SeedClock,
 		Logger:         slog.New(slog.NewTextHandler(io.Discard, nil)),
 	}
 }
@@ -349,6 +353,10 @@ type Console struct {
 	saveOffErrs         errSequence
 	saveAllFlushErrs    errSequence
 	whitelistReloadErrs errSequence
+	seedErrs            errSequence
+
+	mu   sync.Mutex
+	seed string
 }
 
 func (c *Console) FailSaveOff(errs ...error) {
@@ -361,6 +369,27 @@ func (c *Console) FailSaveAllFlush(errs ...error) {
 
 func (c *Console) FailWhitelistReload(errs ...error) {
 	c.whitelistReloadErrs.set(errs)
+}
+
+func (c *Console) FailSeed(errs ...error) {
+	c.seedErrs.set(errs)
+}
+
+// SetSeed は Seed が返す値を決める。
+func (c *Console) SetSeed(seed string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.seed = seed
+}
+
+func (c *Console) Seed(ctx context.Context) (string, error) {
+	c.journal.add(journalConsoleSeed)
+	if err := c.seedErrs.next(); err != nil {
+		return "", err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.seed, nil
 }
 
 func (c *Console) WhitelistReload(ctx context.Context) error {

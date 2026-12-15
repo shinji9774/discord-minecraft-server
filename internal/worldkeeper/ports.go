@@ -31,6 +31,7 @@ type ServerConsole interface {
 	SaveAllFlush(ctx context.Context) error
 	SaveOn(ctx context.Context) error
 	WhitelistReload(ctx context.Context) error // rcon-cli whitelist reload
+	Seed(ctx context.Context) (string, error)  // ワールドの seed を数値の文字列で返す
 }
 
 type Clock interface {
@@ -66,5 +67,6 @@ type Deps struct {
 	Whitelist      WhitelistSource
 	WhitelistFile  WhitelistFile
 	WhitelistClock Clock // 定期退避の時計とは別に進められるようにする。本番は Clock と同じものを渡す
+	SeedClock      Clock // WhitelistClock と同じ理由で別に進められるようにする。本番は Clock と同じものを渡す
 	Logger         *slog.Logger
 }

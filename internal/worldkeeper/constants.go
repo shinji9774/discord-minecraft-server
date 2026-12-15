@@ -31,12 +31,19 @@ const (
 const AttrETag = "etag"
 
 const (
+	SeedRetryInterval  = 10 * time.Second // 起動直後は RCON が未準備なので、seed の取得を間を空けて試す
+	SeedLookupAttempts = 30               // 取得を試す回数の上限
+)
+
+const (
 	eventSaveStarted   = "world.save.started"
 	eventSaveSucceeded = "world.save.succeeded"
 	eventSaveFailed    = "world.save.failed"
 	eventSaveSkipped   = "world.save.skipped"
 	eventServerExited  = "server.exited"
 	eventKeeperFailed  = "keeper.failed"
+	eventSeedFound     = "server.seed"
+	eventSeedFailed    = "server.seed.failed"
 )
 
 const (
@@ -47,6 +54,7 @@ const (
 	attrElapsed  = "elapsed"
 	attrExitCode = "exitCode"
 	attrEndedBy  = "endedBy"
+	attrSeed     = "seed"
 )
 
 const (
