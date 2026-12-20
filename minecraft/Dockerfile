@@ -14,7 +14,7 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /out/worldkeeper ./c
 FROM itzg/minecraft-server:2026.12.0
 
 ENV TYPE=VANILLA \
-    VERSION=26.4 \
+    VERSION=26.4.1 \
     STOP_SERVER_ANNOUNCE_DELAY=30 \
     STOP_DURATION=60 \
     SERVER_RUNNER=/usr/local/bin/worldkeeper \
