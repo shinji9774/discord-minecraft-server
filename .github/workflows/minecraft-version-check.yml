@@ -1,0 +1,84 @@
+name: Minecraft version check
+
+on:
+  schedule:
+    # 毎週月曜 09:00 JST
+    - cron: "0 0 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+env:
+  VERSION_MANIFEST_URL: https://piston-meta.mojang.com/mc/game/version_manifest_v2.json
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v7
+
+      - name: Compare with the latest Minecraft release
+        id: version
+        run: |
+          java_major() {
+            url=$(echo "$1" | jq -er --arg id "$2" '.versions[] | select(.id == $id) | .url')
+            curl -fsS "${url}" | jq -er '.javaVersion.majorVersion'
+          }
+          manifest=$(curl -fsS "${VERSION_MANIFEST_URL}")
+          current=$(cat minecraft/minecraft-version)
+          latest=$(echo "${manifest}" | jq -er '.latest.release')
+          {
+            echo "current=${current}"
+            echo "latest=${latest}"
+          } >> "${GITHUB_OUTPUT}"
+          # 版ごとの JSON にある必要な Java のメジャー版。土台のタグを上げるかの判断に使う
+          if [ "${current}" != "${latest}" ]; then
+            {
+              echo "current_java=$(java_major "${manifest}" "${current}")"
+              echo "latest_java=$(java_major "${manifest}" "${latest}")"
+            } >> "${GITHUB_OUTPUT}"
+          fi
+
+      # 同じ版の Issue は、閉じたものも含めて探し、あれば作らない
+      - name: Open an issue for the new release
+        if: steps.version.outputs.current != steps.version.outputs.latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT: ${{ steps.version.outputs.current }}
+          LATEST: ${{ steps.version.outputs.latest }}
+          CURRENT_JAVA: ${{ steps.version.outputs.current_java }}
+          LATEST_JAVA: ${{ steps.version.outputs.latest_java }}
+          README_URL: ${{ github.server_url }}/${{ github.repository }}/blob/main/README.md#minecraft-の版の上げ方
+        run: |
+          title="Minecraft ${LATEST} がリリースされました"
+          existing=$(gh issue list --state all --search "\"${title}\" in:title" --json title --jq "[.[] | select(.title == \"${title}\")] | length")
+          if [ "${existing}" != "0" ]; then
+            echo "Issue already exists: ${title}"
+            exit 0
+          fi
+          java_note="必要な Java は ${CURRENT_JAVA} のままです。土台のイメージのタグは、そのままで動くはずです。"
+          if [ "${CURRENT_JAVA}" != "${LATEST_JAVA}" ]; then
+            java_note="**必要な Java が ${CURRENT_JAVA} から ${LATEST_JAVA} に変わります。** 土台のイメージ（\`minecraft/Dockerfile\` の \`FROM itzg/minecraft-server:<タグ>\`）が Java ${LATEST_JAVA} に対応するタグへ上げてください。"
+          fi
+          body=$(cat <<EOF
+          | | 版 | 必要な Java |
+          |---|---|---|
+          | 現在 | ${CURRENT} | ${CURRENT_JAVA} |
+          | 最新 | ${LATEST} | ${LATEST_JAVA} |
+
+          ${java_note}
+
+          ## 更新手順
+
+          詳細は [README の手順](${README_URL}) を参照してください。
+
+          1. \`minecraft/minecraft-version\` を \`${LATEST}\` に書き換える。
+          2. \`make minecraft-image minecraft-test\` でローカルの起動試験をする。
+          3. PR を作り、CI の \`minecraft\` ジョブが通ったらマージする。
+          4. 新しい \`vX.Y.Z\` タグでリリースし、変更セットを実行する。
+          EOF
+          )
+          gh issue create --title "${title}" --body "${body}"

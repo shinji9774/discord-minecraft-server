@@ -13,8 +13,11 @@ RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -o /out/worldkeeper ./c
 # 2 段目は RUN を使わない（x86_64 のランナーでそのまま linux/arm64 向けに作るため）。
 FROM itzg/minecraft-server:2026.12.0
 
+# 版は minecraft/minecraft-version が唯一の定義。--build-arg で渡す（既定値は置かない）
+ARG MINECRAFT_VERSION
+
 ENV TYPE=VANILLA \
-    VERSION=26.4.1 \
+    VERSION=${MINECRAFT_VERSION} \
     STOP_SERVER_ANNOUNCE_DELAY=30 \
     STOP_DURATION=60 \
     SERVER_RUNNER=/usr/local/bin/worldkeeper \

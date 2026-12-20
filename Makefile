@@ -58,7 +58,7 @@ help: ## ターゲットの一覧
 	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "\033[36m%-30s\033[0m: %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 minecraft-image: ## Minecraft サーバのイメージを作る
-	docker build -f minecraft/Dockerfile -t $(MINECRAFT_IMAGE) .
+	docker build -f minecraft/Dockerfile --build-arg MINECRAFT_VERSION=$$(cat minecraft/minecraft-version) -t $(MINECRAFT_IMAGE) .
 
 # イメージは事前に minecraft-image で作っておく
 minecraft-test: $(GO_RUN_DEPS) ## Minecraft イメージの結合テスト（ワールドの退避と復元、無人の自動停止）

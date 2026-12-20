@@ -181,7 +181,7 @@ GitHub の Variable `CAPACITY_PROVIDER` を `FARGATE`（オンデマンド）ま
 
 ## Minecraft の版の上げ方
 
-1. `minecraft/Dockerfile` の `VERSION` を新しい版に変えます。土台のイメージ（`FROM itzg/minecraft-server:<タグ>`）が新しい版に対応していなければ、タグも上げます。`stable`・`latest` は使わないでください。
+1. `minecraft/minecraft-version` を新しい版に書き換えます。土台のイメージ（`FROM itzg/minecraft-server:<タグ>`）が新しい版に対応していなければ、タグも上げます（`minecraft/Dockerfile`）。`stable`・`latest` は使わないでください。
 2. ローカルでイメージを作り、起動試験をします。
 
    ```bash
